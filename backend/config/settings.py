@@ -1,0 +1,43 @@
+"""Load runtime configuration from environment variables (no I/O side effects)."""
+
+from __future__ import annotations
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    postgres_host: str = "localhost"
+    postgres_port: int = 5432
+    postgres_db: str = "telecogrescalab"
+    postgres_user: str = "app_user"
+    pg_password: str = ""
+
+    qdrant_host: str = "localhost"
+    qdrant_port: int = 6333
+
+    minio_endpoint: str = "localhost:9000"
+    minio_user: str = "admin"
+    minio_password: str = ""
+    minio_bucket: str = "telecogrescalab-raw"
+
+    openai_api_key: str = ""
+    anthropic_api_key: str = ""
+    jwt_secret: str = ""
+
+    google_application_credentials: str = "secrets/google-service-account.json"
+    gdrive_folder_id: str = ""
+
+    imap_host: str = ""
+    imap_port: int = 993
+    imap_user: str = ""
+    imap_password: str = ""
+
+
+def get_settings() -> Settings:
+    return Settings()

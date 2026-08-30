@@ -1,0 +1,39 @@
+[project]
+name = "telecogrescalab-secure-rag"
+version = "0.1.0"
+description = "Security-by-design RAG assistant for Telecogresca (TFG, FIB-UPC)."
+readme = "../README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "google-api-python-client==2.131.0",
+    "google-auth==2.29.0",
+    "google-auth-oauthlib==1.2.0",
+    "imapclient==3.0.1",
+    "beautifulsoup4==4.12.3",
+    "lxml==5.2.2",
+    "pdfplumber==0.11.0",
+    "python-docx==1.1.2",
+    "openpyxl==3.1.3",
+    "pandas==2.2.2",
+    "langchain-text-splitters==0.2.2",
+    "tiktoken==0.7.0",
+    "langdetect==1.0.9",
+    "chardet==5.2.0",
+    "openai==1.35.0",
+    "tenacity==8.3.0",
+    "psycopg[binary]==3.1.19",
+    "qdrant-client==1.9.2",
+    "boto3==1.34.131",
+    "apscheduler==3.10.4",
+    "structlog==24.2.0",
+    "pydantic==2.7.4",
+    "pydantic-settings==2.3.4",
+    "python-dotenv==1.0.1",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["ingestion*", "db*", "config*", "app*"]

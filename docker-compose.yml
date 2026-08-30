@@ -1,0 +1,71 @@
+version: "3.9"
+
+services:
+  # ── PostgreSQL (Relational Core) ──────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: telecogrescalab-postgres
+    environment:
+      POSTGRES_DB: telecogrescalab
+      POSTGRES_USER: app_user
+      POSTGRES_PASSWORD: ${PG_PASSWORD}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d  # Schema migrations
+    ports:
+      - "5432:5432"
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app_user -d telecogrescalab"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Qdrant (Vector Store) ─────────────────────────────────
+  qdrant:
+    image: qdrant/qdrant:v1.9.7
+    container_name: telecogrescalab-qdrant
+    volumes:
+      - qdrant_data:/qdrant/storage
+    ports: 
+      - "6333:6333" # Exposed for local dev verification
+    networks:
+      - backend
+    environment:
+      QDRANT__SERVICE__GRPC_PORT: 6334
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:6333/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── MinIO (Object Storage) ───────────────────────────────
+  minio:
+    image: minio/minio:latest
+    container_name: telecogrescalab-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_PASSWORD}
+    volumes:
+      - minio_data:/data
+    ports:
+      - "9000:9000"   # S3 API
+      - "9001:9001"   # Web Console (dev only)
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pg_data:
+  qdrant_data:
+  minio_data:
+
+networks:
+  backend:
+    driver: bridge
