@@ -2,30 +2,42 @@
 
 Bachelor's thesis (TFG) project — FIB, UPC Barcelona. A **security-by-design RAG assistant** for Telecogresca association documents (meeting minutes and mailing lists), with RBAC-aware retrieval.
 
-This repository currently covers **Phase 1**: infrastructure, schema, and Python package scaffolding. Ingestion ETL is not implemented yet.
+This repository currently covers **Phase 1**: infrastructure, schema, the MCP authorization boundary, and Python package scaffolding. Retrieval and ingestion ETL are not implemented yet.
 
 ## Architecture
 
-Hybrid stack with a clear split of workloads:
+Hybrid stack with a clear split of workloads, reached exclusively through an MCP server:
 
 | Layer | Technology | Role |
 | :--- | :--- | :--- |
+| Protocol boundary | **MCP server** (`mcp` SDK v2) | Publishes RAG capabilities as tools/resources; authorizes every call |
 | Relational core | PostgreSQL 16 | Users, RBAC, document registry, email metadata, audit logs |
 | Vector store | Qdrant | Chunk embeddings with **payload pre-filtering** for RBAC |
-| Object storage | MinIO | Raw PDF / DOCX / EML blobs |
-| Backend | Python 3.11 | Ingestion worker (Phase 2) + FastAPI query API (Phase 4) |
+| Object storage | MinIO | Raw PDF / DOCX / EML blobs (never exposed over MCP) |
+| Backend | Python 3.11+ | MCP server + ingestion worker (Phase 2) + FastAPI web API (Phase 4) |
+
+The LLM host (Claude, or any MCP-capable agent) is the **client**; this system is the **server**. Two independent checks gate every call: OAuth scopes decide which tool may run, and PostgreSQL `role_permissions` decide which documents the caller may read. Token claims are never trusted for document access, and a caller with no tag grants is denied before Qdrant is contacted.
 
 **Ingestion sources (planned):** Google Drive (minutes) and Gmail API / IMAP (emails) → deterministic cleaners → chunk & embed → PostgreSQL + Qdrant + MinIO.
 
-See `database_architecture.md` and `implementation_plan.md` for the full design and roadmap.
+See [`docs/mcp_architecture.md`](docs/mcp_architecture.md) for the authorization design, and `database_architecture.md` / `implementation_plan.md` for the storage rationale and roadmap.
 
 ## Project layout
 
 ```
 .
 ├── backend/                 # Python application root (Docker build context)
-│   ├── app/                 # FastAPI (Phase 4)
-│   ├── config/              # Environment-backed settings
+│   ├── mcp_server/          # MCP boundary: the only path from a model to data
+│   │   ├── server.py        # MCPServer bootstrap (auth, lifespan, registration)
+│   │   ├── config.py        # MCP_* settings
+│   │   ├── guard.py         # authorize_tool_call: the single enforcement path
+│   │   ├── audit.py         # audit_logs records for tool calls
+│   │   ├── auth/            # Token introspection + subject → Principal
+│   │   ├── rbac/            # Scope registry and policy decisions
+│   │   ├── tools/           # retrieval.py, operations.py
+│   │   └── resources/       # catalog.py (RBAC model, accessible tags)
+│   ├── app/                 # FastAPI web API (Phase 4)
+│   ├── config/              # Data-layer settings
 │   ├── db/                  # PostgreSQL / Qdrant / MinIO clients (Phase 2)
 │   ├── ingestion/
 │   │   ├── gdrive/          # Google Drive connector
@@ -34,14 +46,16 @@ See `database_architecture.md` and `implementation_plan.md` for the full design 
 │   │   ├── chunking/        # Token-aware splitting
 │   │   ├── embedding/       # OpenAI embeddings
 │   │   └── worker.py        # Worker entrypoint (placeholder)
+│   ├── tests/               # RBAC enforcement tests
 │   ├── Dockerfile
 │   ├── requirements.txt
 │   └── pyproject.toml
 ├── db/init/                 # PostgreSQL bootstrap SQL (mounted into Compose)
+├── docs/mcp_architecture.md # MCP as the RBAC boundary
 ├── secrets/                 # Credential files (gitignored; `.gitkeep` only)
-├── docker-compose.yml       # postgres, qdrant, minio
+├── docker-compose.yml       # postgres, qdrant, minio, mcp-server
 ├── .env.example
-└── docs (architecture + implementation plan)
+└── database_architecture.md, implementation_plan.md
 ```
 
 The Python packages live under `backend/` (not a top-level `src/`) so they match `docker-compose` (`build.context: ./backend`) and `CMD ["python", "-m", "ingestion.worker"]`.
@@ -62,7 +76,7 @@ The Python packages live under `backend/` (not a top-level `src/`) so they match
    docker compose up -d
    ```
 
-3. Optional Python venv for later worker development:
+3. Python environment for backend development:
 
    ```bash
    python -m venv .venv
@@ -70,11 +84,19 @@ The Python packages live under `backend/` (not a top-level `src/`) so they match
    pip install -r backend/requirements.txt
    ```
 
-Do not run ingestion jobs until Phase 2 connectors are implemented.
+4. Run the RBAC tests:
+
+   ```bash
+   cd backend && pytest
+   ```
+
+The MCP server needs an OAuth 2.1 authorization server (any OIDC provider) before it can serve traffic; point `MCP_OAUTH_*` at it. Do not run ingestion jobs until Phase 2 connectors are implemented.
 
 ## Security invariants (design)
 
-- Every Qdrant search must include an RBAC-derived metadata filter (pre-filter, not post-filter).
+- Every Qdrant search must include an RBAC-derived metadata filter (pre-filter, not post-filter); an empty filter denies the call.
 - Qdrant is internal to the backend network in production; clients never query it directly.
+- The MCP server is an OAuth 2.1 resource server: tokens are verified and audience-bound on every request, never issued here.
+- Scopes gate tools; PostgreSQL grants gate documents. The two are checked independently.
 - Raw PII must not be sent to the LLM (Presidio masking in Phase 4).
-- Audit logs in PostgreSQL are append-oriented (GDPR Art. 30).
+- Audit logs in PostgreSQL are append-oriented (GDPR Art. 30) and record denied calls too.

@@ -7,6 +7,9 @@
 
 ---
 
+> [!IMPORTANT]
+> **Addendum (MCP boundary).** The diagrams in §3.1 and the sequence in §4.1 show MCP as an outbound call to Claude ("MCP Client → Claude 3.5"). That inverts the protocol's direction: the LLM host is the MCP *client*, and this system publishes its capabilities as an MCP *server*. The corrected architecture, in which the MCP server is the RBAC boundary in front of PostgreSQL, Qdrant, and MinIO, is specified in [`docs/mcp_architecture.md`](docs/mcp_architecture.md). The storage decisions in this document are unaffected.
+
 ## 0. Executive Summary
 
 After exhaustive trade-off analysis across six database paradigms, the **recommended architecture is a Hybrid Best-of-Breed stack**:

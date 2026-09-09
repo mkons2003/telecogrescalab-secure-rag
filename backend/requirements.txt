@@ -24,6 +24,10 @@ chardet==5.2.0
 openai==1.35.0
 tenacity==8.3.0
 
+# ── MCP (Model Context Protocol) ──────────────────
+# v2 is the stable line and speaks the 2026-07-28 protocol revision.
+mcp[cli]>=2.0.1,<3
+
 # ── Database Clients ──────────────────────────────
 psycopg[binary]==3.1.19
 qdrant-client==1.9.2

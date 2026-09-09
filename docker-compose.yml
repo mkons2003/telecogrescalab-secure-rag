@@ -61,6 +61,44 @@ services:
       timeout: 5s
       retries: 5
 
+  # ── MCP Resource Server (RBAC boundary for the LLM host) ──
+  mcp-server:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: telecogrescalab-mcp
+    command: ["python", "-m", "mcp_server.server"]
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: telecogrescalab
+      POSTGRES_USER: app_user
+      PG_PASSWORD: ${PG_PASSWORD}
+      QDRANT_HOST: qdrant
+      QDRANT_PORT: 6333
+      MINIO_ENDPOINT: minio:9000
+      MINIO_USER: ${MINIO_USER}
+      MINIO_PASSWORD: ${MINIO_PASSWORD}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: 8080
+      MCP_RESOURCE_SERVER_URL: ${MCP_RESOURCE_SERVER_URL}
+      MCP_OAUTH_ISSUER_URL: ${MCP_OAUTH_ISSUER_URL}
+      MCP_OAUTH_INTROSPECTION_ENDPOINT: ${MCP_OAUTH_INTROSPECTION_ENDPOINT}
+      MCP_OAUTH_CLIENT_ID: ${MCP_OAUTH_CLIENT_ID}
+      MCP_OAUTH_CLIENT_SECRET: ${MCP_OAUTH_CLIENT_SECRET}
+    ports:
+      - "8080:8080"   # Streamable HTTP endpoint at /mcp
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    networks:
+      - backend
+
 volumes:
   pg_data:
   qdrant_data:

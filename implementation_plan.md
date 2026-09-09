@@ -148,13 +148,16 @@ We will build the system iteratively, starting from the foundation and moving up
 2. **Deduplication Logic**: Ensure the ingestion is idempotent using SHA-256 hashes and Message-IDs.
 3. *(Optional for Prod)* **Webhooks**: Set up Google Drive and Gmail push notifications.
 
-### Phase 4: Query Pipeline & Security
-1. **FastAPI Scaffolding**: Create the `backend/app/` structure.
-2. **Auth & RBAC**: Implement JWT validation and database lookups to determine a user's `allowed_tags`.
-3. **Secure Qdrant Retrieval**: Implement the Qdrant search logic that *injects the RBAC filter* before ANN traversal.
-4. **PII Masking**: Integrate `Microsoft Presidio` to anonymize retrieved chunks.
-5. **LLM Orchestration**: Connect to Claude 3.5 via MCP, passing the masked context and user prompt.
-6. **De-anonymization & Audit**: Map masked entities back to original values, and write the immutable audit log to PostgreSQL.
+### Phase 4: MCP Boundary, Query Pipeline & Security
+
+> The MCP layer is scaffolded in `backend/mcp_server/` and specified in [`docs/mcp_architecture.md`](docs/mcp_architecture.md). This system is an MCP **server**; the LLM host is the client.
+
+1. **MCP Resource Server**: Wire the token verifier to the identity provider and publish tools/resources over Streamable HTTP.
+2. **Auth & RBAC**: Resolve `allowed_tags` per call from PostgreSQL via `v_user_allowed_tags`, checked independently of token scopes.
+3. **Secure Qdrant Retrieval**: Implement the search logic that *injects the RBAC filter* before ANN traversal, and deny when the filter is empty.
+4. **PII Masking**: Integrate `Microsoft Presidio` to anonymize chunks before they leave the server.
+5. **FastAPI Scaffolding**: Create the `backend/app/` structure for the human-facing web API (separate surface from MCP).
+6. **De-anonymization & Audit**: Map masked entities back to original values, and record every tool call (allowed or denied) in `audit_logs`.
 
 ### Phase 5: Frontend Interface
 1. **React/Next.js Setup**: Initialize the web application.

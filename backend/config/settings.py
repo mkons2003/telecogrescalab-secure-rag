@@ -1,4 +1,9 @@
-"""Load runtime configuration from environment variables (no I/O side effects)."""
+"""Load runtime configuration from environment variables (no I/O side effects).
+
+Data-layer and ingestion settings live here. MCP resource-server settings are
+separate, in `mcp_server.config`, because they are read with an `MCP_` prefix
+and belong to the authorization boundary rather than the data layer.
+"""
 
 from __future__ import annotations
 
