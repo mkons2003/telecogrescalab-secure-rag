@@ -101,9 +101,23 @@ The virtual environment at `.venv` already has every dependency installed.
 | Google Slides / Drawing | PDF export | `pdfplumber` | Page |
 | PDF | Direct | `pdfplumber` | Page |
 | DOCX | Direct | `python-docx` | Paragraph |
+| DOC (Word 97-2003) | Direct | `olefile` + piece table | Paragraph |
+| ODT (LibreOffice) | Direct | `zipfile` + `ElementTree` | Paragraph, heading, note, table |
+| RTF | Direct | control-word stripper | Paragraph |
 | XLSX | Direct | `openpyxl` | Sheet |
 | TXT / MD / CSV | Direct | encoding-detected decode | Paragraph |
 | HTML | Direct | `beautifulsoup4` | Element |
+
+Legacy `.doc` needs no external converter: the format is an OLE2 container, so the
+text is read directly from its piece table. A file *named* `.doc` that actually
+holds DOCX or RTF bytes is detected from its signature and routed accordingly,
+since renamed files are common in real Drive folders.
+
+Two kinds of text are deliberately left out, because indexing them would let the
+assistant quote things the document does not say: Word field *instructions* (the
+`HYPERLINK "http://…"` formula behind a link caption) and ODF tracked-change
+deletions (sentences the author removed). Footnotes and comments are kept, but as
+their own blocks rather than spliced into the sentence that references them.
 
 Shortcuts are skipped (following them would ingest the same document twice under two paths, breaking deduplication). Google Forms and Sites have no export format and are skipped with a reason. Google-native exports are capped by the API at 10 MB.
 
