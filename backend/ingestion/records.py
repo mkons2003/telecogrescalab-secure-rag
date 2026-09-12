@@ -22,7 +22,7 @@ no reinterpretation:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from ingestion.extraction.models import ExtractedDocument
@@ -68,7 +68,7 @@ def build_record(
         "size_bytes": drive_file.size_bytes,
         "drive_md5_checksum": drive_file.md5_checksum,
         "sha256": downloaded.sha256,
-        "retrieved_at": datetime.now(timezone.utc).isoformat(),
+        "retrieved_at": datetime.now(UTC).isoformat(),
     }
 
     extraction = {

@@ -8,8 +8,8 @@ append-only side of the stack.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime, timezone
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 from mcp_server.rbac.policy import Principal
 
@@ -29,7 +29,10 @@ class ToolCallAudit:
     query_text: str | None = None
     chunks_returned: tuple[str, ...] = ()
     pii_entities_masked: dict[str, int] | None = None
-    created_at: datetime = datetime.now(timezone.utc)
+    # default_factory, not a plain default: a bare `datetime.now(UTC)` here is
+    # evaluated once at import, which would stamp every audit record in the
+    # process with the same time and make the trail useless as evidence.
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 def build_record(

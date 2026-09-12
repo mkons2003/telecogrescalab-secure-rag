@@ -41,6 +41,18 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
+[tool.ruff]
+# The packages live directly under this directory rather than in a `src/` layout,
+# so without this hint `ingestion`, `config`, and `mcp_server` are sorted as
+# third-party imports and every module reports unsorted imports.
+src = ["."]
+
+[tool.ruff.lint]
+# E402 is off by default, which makes the `# noqa: E402` markers in `scripts/`
+# look unused. Those imports genuinely must follow the `sys.path` and `.env`
+# setup, so the rule is enabled and the suppressions state why.
+extend-select = ["E402"]
+
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
