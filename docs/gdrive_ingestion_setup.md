@@ -121,7 +121,7 @@ Text is never extracted as one flat string. Each block carries a `locator` point
 | `blocks[].heading` | `document_chunks.section_heading` |
 | `blocks[].locator` | Citation payload on the Qdrant point |
 
-`source_type` is fixed to `google_drive`, which together with `external_id` matches the unique index in `002_ingestion_schema.sql` and makes re-runs idempotent once the loader exists.
+`source_type` is fixed to `google_drive`, which together with `external_id` matches the unique index in `002_ingestion_schema.sql` and makes re-runs idempotent.
 
 ## Running on a machine with no browser
 
@@ -155,6 +155,15 @@ environment over writing them into a file that might get committed.
 | Warning about the authenticated account | You consented as someone else. Delete `secrets/gdrive-token.json` and re-run. |
 | `no extractable text` warnings | Scanned PDFs with no text layer. They need OCR, which is out of scope for this test; the file is reported rather than silently dropped. |
 
-## Not in this step
+## Next step: loading into the stack
 
-This run writes only to local files. Loading into PostgreSQL (`documents`, `document_chunks`), MinIO (raw blobs), and Qdrant (vectors) comes next, along with chunking and embeddings — the manifest format above is what that loader will consume.
+This run writes only to local files. Persisting them into MinIO, PostgreSQL, and
+Qdrant is a separate script over the same artifact directory:
+
+```powershell
+.\.venv\Scripts\python.exe backend\scripts\load_ingested_data.py --dry-run
+.\.venv\Scripts\python.exe backend\scripts\load_ingested_data.py
+```
+
+See [`loading_into_the_stack.md`](loading_into_the_stack.md) for the schema
+migration it needs, how the RBAC tag is assigned, and why re-running it is safe.

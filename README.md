@@ -2,7 +2,7 @@
 
 Bachelor's thesis (TFG) project — FIB, UPC Barcelona. A **security-by-design RAG assistant** for Telecogresca association documents (meeting minutes and mailing lists), with RBAC-aware retrieval.
 
-This repository currently covers **Phase 1**: infrastructure, schema, the MCP authorization boundary, and Python package scaffolding. Retrieval and ingestion ETL are not implemented yet.
+This repository covers infrastructure, schema, the MCP authorization boundary, and the Google Drive ingestion path end to end (discovery → extraction → chunking → embedding → MinIO / PostgreSQL / Qdrant). Retrieval over MCP is not wired up yet.
 
 ## Architecture
 
@@ -18,7 +18,7 @@ Hybrid stack with a clear split of workloads, reached exclusively through an MCP
 
 The LLM host (Claude, or any MCP-capable agent) is the **client**; this system is the **server**. Two independent checks gate every call: OAuth scopes decide which tool may run, and PostgreSQL `role_permissions` decide which documents the caller may read. Token claims are never trusted for document access, and a caller with no tag grants is denied before Qdrant is contacted.
 
-**Ingestion sources (planned):** Google Drive (minutes) and Gmail API / IMAP (emails) → deterministic cleaners → chunk & embed → PostgreSQL + Qdrant + MinIO.
+**Ingestion:** Google Drive (minutes) is implemented — discovery, extraction with per-block source locators, block-aware chunking, embeddings, and idempotent loading into PostgreSQL + Qdrant + MinIO. Gmail API / IMAP (emails) is still planned.
 
 See [`docs/mcp_architecture.md`](docs/mcp_architecture.md) for the authorization design, and `database_architecture.md` / `implementation_plan.md` for the storage rationale and roadmap.
 
@@ -45,16 +45,17 @@ See [`docs/mcp_architecture.md`](docs/mcp_architecture.md) for the authorization
 │   │   ├── records.py       # Traceability record mapped to the DB schema
 │   │   ├── gmail/           # Gmail / IMAP connector
 │   │   ├── cleaners/        # Regex / rule-based cleaning
-│   │   ├── chunking/        # Token-aware splitting
-│   │   ├── embedding/       # OpenAI embeddings
+│   │   ├── chunking/        # Block-aware, token-budgeted splitting
+│   │   ├── embedding/       # OpenAI embeddings (+ offline deterministic)
+│   │   ├── loading/         # MinIO / PostgreSQL / Qdrant sinks and ordering
 │   │   └── worker.py        # Worker entrypoint (placeholder)
-│   ├── scripts/             # test_gdrive_ingestion.py (first live run)
-│   ├── tests/               # RBAC + extraction tests
+│   ├── scripts/             # test_gdrive_ingestion.py, load_ingested_data.py
+│   ├── tests/               # RBAC + extraction + loading tests
 │   ├── Dockerfile
 │   ├── requirements.txt
 │   └── pyproject.toml
 ├── db/init/                 # PostgreSQL bootstrap SQL (mounted into Compose)
-├── docs/mcp_architecture.md # MCP as the RBAC boundary
+├── docs/                    # MCP boundary, Drive setup, loading the stack
 ├── secrets/                 # Credential files (gitignored; `.gitkeep` only)
 ├── docker-compose.yml       # postgres, qdrant, minio, mcp-server
 ├── .env.example
@@ -108,7 +109,24 @@ Step-by-step credential setup is in
 "My Drive" requires the OAuth flow: a service account has its own empty Drive
 and cannot see those files.
 
-The MCP server needs an OAuth 2.1 authorization server (any OIDC provider) before it can serve traffic; point `MCP_OAUTH_*` at it. Do not run ingestion jobs until Phase 2 connectors are implemented.
+## Loading the artifacts into the stack
+
+A second script persists that directory into the three stores — raw bytes to
+MinIO, registry rows and chunk text to PostgreSQL, one vector per chunk to
+Qdrant:
+
+```powershell
+.\.venv\Scripts\python.exe backend\scripts\load_ingested_data.py --dry-run
+.\.venv\Scripts\python.exe backend\scripts\load_ingested_data.py
+```
+
+Re-running it is safe and is the supported way to repair a load that failed
+halfway: content-addressed object keys, an upsert on `(source_type,
+external_id)`, and deterministic point ids mean a second run writes nothing new.
+It needs `db/init/004_loader_schema.sql` applied. See
+[`docs/loading_into_the_stack.md`](docs/loading_into_the_stack.md).
+
+The MCP server needs an OAuth 2.1 authorization server (any OIDC provider) before it can serve traffic; point `MCP_OAUTH_*` at it. Loaded documents are readable by nobody until an administrator grants a role a tag in `role_permissions`.
 
 ## Security invariants (design)
 
