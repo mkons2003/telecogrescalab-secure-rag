@@ -8,6 +8,7 @@ locator.
 from __future__ import annotations
 
 import io
+from pathlib import Path
 
 from docx import Document
 
@@ -15,6 +16,8 @@ from ingestion.extraction import extract, is_supported
 from ingestion.extraction.plain_text import extract as extract_text
 from ingestion.gdrive.models import DownloadedFile, DriveFile
 from ingestion.records import build_record
+
+FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def drive_file(**overrides) -> DriveFile:
@@ -41,6 +44,20 @@ def docx_bytes() -> bytes:
     buffer = io.BytesIO()
     document.save(buffer)
     return buffer.getvalue()
+
+
+def downloaded(content: bytes, media_type: str, name: str) -> DownloadedFile:
+    return DownloadedFile(
+        file=drive_file(name=name, mime_type=media_type),
+        content=content,
+        effective_mime_type=media_type,
+        export_mime_type=None,
+        sha256="c" * 64,
+    )
+
+
+def fixture(name: str, media_type: str) -> DownloadedFile:
+    return downloaded((FIXTURES / name).read_bytes(), media_type, name)
 
 
 def test_google_doc_exports_as_docx() -> None:
@@ -126,3 +143,69 @@ def test_plain_text_blocks_record_line_offsets() -> None:
 def test_support_detection_uses_extension_fallback() -> None:
     assert is_supported("application/octet-stream", "notes.pdf")
     assert not is_supported("application/octet-stream", "archive.zip")
+
+
+def test_legacy_word_and_odt_are_supported() -> None:
+    """Both formats must dispatch to an extractor rather than being skipped."""
+    assert is_supported("application/msword", "acta.doc")
+    assert is_supported("application/vnd.oasis.opendocument.text", "acta.odt")
+    assert is_supported("application/octet-stream", "acta.doc")
+    assert is_supported("application/octet-stream", "acta.odt")
+
+
+def test_legacy_doc_reads_text_in_document_order() -> None:
+    extracted = extract(fixture("testWORD.doc", "application/msword"))
+    texts = [block.text for block in extracted.blocks]
+
+    assert extracted.backend == "olefile+piece-table"
+    assert texts[0] == "Sample Word Document Title"
+    assert "This is a sample Microsoft Word Document." in texts
+    assert texts.index("Heading Level 1") < texts.index("Heading Level 2")
+
+
+def test_legacy_doc_drops_field_instructions() -> None:
+    """A hyperlink's caption is content; the `HYPERLINK` formula behind it is not."""
+    extracted = extract(fixture("testWORD.doc", "application/msword"))
+    body = "\n".join(block.text for block in extracted.blocks)
+
+    assert "HYPERLINK" not in body
+    assert "http://tika.apache.org/" in body
+    # Field and object placeholders must not survive as one-character blocks.
+    assert all(block.text.strip() for block in extracted.blocks)
+    assert not any(character < " " for character in body.replace("\n", ""))
+
+
+def test_doc_named_file_holding_docx_bytes_still_parses() -> None:
+    """Drive folders really do contain `.docx` files renamed to `.doc`."""
+    extracted = extract(downloaded(docx_bytes(), "application/msword", "acta.doc"))
+    assert "mislabelled" in extracted.backend
+    assert any("pressupost anual" in block.text for block in extracted.blocks)
+
+
+def test_odt_keeps_heading_context_and_separates_notes() -> None:
+    extracted = extract(
+        fixture("testDOC.odt", "application/vnd.oasis.opendocument.text")
+    )
+    by_element: dict[str, list] = {}
+    for block in extracted.blocks:
+        by_element.setdefault(str(block.locator["element"]), []).append(block)
+
+    assert extracted.backend == "odt-zip+elementtree"
+    assert by_element["heading"][0].text == "Apache Tika Test Document"
+
+    body = [block for block in by_element["paragraph"] if "difficult" in block.text]
+    assert body, "body paragraph was not extracted"
+    assert body[0].heading == "Apache Tika Test Document"
+    # The footnote belongs to its own block, not spliced into the sentence.
+    assert "simple footnote" not in body[0].text
+    assert by_element["note"][0].text == "This is of course a simple footnote"
+    assert by_element["note"][0].locator["citation"] == "1"
+    assert by_element["comment"][0].locator["author"] == "Bart Hanssens"
+
+
+def test_odt_ignores_deleted_revisions() -> None:
+    """Text a tracked change removed is edit history, and must not be indexed."""
+    extracted = extract(
+        fixture("testDOC.odt", "application/vnd.oasis.opendocument.text")
+    )
+    assert all(block.text != "complex" for block in extracted.blocks)

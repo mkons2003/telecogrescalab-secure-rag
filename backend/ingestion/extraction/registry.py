@@ -9,7 +9,15 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from ingestion.extraction import docx, html_text, pdf, plain_text, spreadsheet
+from ingestion.extraction import (
+    docx,
+    html_text,
+    legacy_doc,
+    odt,
+    pdf,
+    plain_text,
+    spreadsheet,
+)
 from ingestion.extraction.models import ExtractedDocument, UnsupportedMediaTypeError
 from ingestion.gdrive.models import DownloadedFile
 
@@ -23,6 +31,14 @@ EXTRACTORS: dict[str, Extractor] = {
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": (
         spreadsheet.extract
     ),
+    # Legacy Word. Drive also reports the two older aliases for files uploaded
+    # by some clients, and all three are the same OLE2 container.
+    "application/msword": legacy_doc.extract,
+    "application/vnd.ms-word": legacy_doc.extract,
+    "application/doc": legacy_doc.extract,
+    "application/rtf": legacy_doc.extract,
+    "text/rtf": legacy_doc.extract,
+    "application/vnd.oasis.opendocument.text": odt.extract,
     "text/plain": plain_text.extract,
     "text/markdown": plain_text.extract,
     "text/csv": plain_text.extract,
@@ -35,6 +51,9 @@ EXTRACTORS: dict[str, Extractor] = {
 EXTENSION_FALLBACKS: dict[str, Extractor] = {
     ".pdf": pdf.extract,
     ".docx": docx.extract,
+    ".doc": legacy_doc.extract,
+    ".odt": odt.extract,
+    ".rtf": legacy_doc.extract,
     ".xlsx": spreadsheet.extract,
     ".txt": plain_text.extract,
     ".md": plain_text.extract,
