@@ -39,6 +39,11 @@ class Settings(BaseSettings):
     google_oauth_client_secrets: str = "secrets/gdrive-oauth-client.json"
     google_oauth_token_path: str = "secrets/gdrive-token.json"
     google_application_credentials: str = "secrets/google-service-account.json"
+
+    # Inline credential JSON for hosts with no browser and no mounted secrets
+    # (cloud runners, CI). These take precedence over the paths above.
+    google_oauth_token_json: str = ""
+    google_service_account_json: str = ""
     gdrive_account_email: str = ""
     gdrive_folder_path: str = "documents/marti"
     gdrive_folder_id: str = ""

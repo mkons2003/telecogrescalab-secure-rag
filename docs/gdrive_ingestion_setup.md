@@ -123,6 +123,27 @@ Text is never extracted as one flat string. Each block carries a `locator` point
 
 `source_type` is fixed to `google_drive`, which together with `external_id` matches the unique index in `002_ingestion_schema.sql` and makes re-runs idempotent once the loader exists.
 
+## Running on a machine with no browser
+
+The consent flow needs a browser on the *same machine* as the script: the OAuth
+redirect targets a loopback port that only that machine can reach. Opening the
+URL on your laptop while the script waits on a server will never complete.
+
+Two headless-friendly credential sources exist, and both take precedence over
+the file paths above:
+
+| Variable | Contents | When to use |
+| :--- | :--- | :--- |
+| `GOOGLE_OAUTH_TOKEN_JSON` | Whole contents of `secrets/gdrive-token.json` | You already consented on a machine with a browser |
+| `GOOGLE_SERVICE_ACCOUNT_JSON` | Whole contents of a service-account key | No browser anywhere; folder is shared with the service account |
+
+For the service-account route, share the target folder with the service
+account's `client_email` (Viewer is enough) — a service account cannot otherwise
+see a personal My Drive.
+
+Both hold live credentials. Prefer injecting them as a secret in the execution
+environment over writing them into a file that might get committed.
+
 ## Troubleshooting
 
 | Symptom | Cause and fix |

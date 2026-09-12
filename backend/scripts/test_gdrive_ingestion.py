@@ -116,6 +116,8 @@ def main() -> int:
             client_secrets_path=_resolve(settings.google_oauth_client_secrets),
             token_path=_resolve(settings.google_oauth_token_path),
             service_account_path=_resolve(settings.google_application_credentials),
+            token_json=settings.google_oauth_token_json or None,
+            service_account_json=settings.google_service_account_json or None,
         )
     except CredentialsError as exc:
         logger.error("%s", exc)
