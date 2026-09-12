@@ -41,7 +41,7 @@ See [`docs/mcp_architecture.md`](docs/mcp_architecture.md) for the authorization
 │   ├── db/                  # PostgreSQL / Qdrant / MinIO clients (Phase 2)
 │   ├── ingestion/
 │   │   ├── gdrive/          # Drive auth, folder walk, export/download
-│   │   ├── extraction/      # PDF/DOCX/XLSX/TXT/HTML → located text blocks
+│   │   ├── extraction/      # PDF/DOC/DOCX/ODT/XLSX/TXT/HTML → located blocks
 │   │   ├── records.py       # Traceability record mapped to the DB schema
 │   │   ├── gmail/           # Gmail / IMAP connector
 │   │   ├── cleaners/        # Regex / rule-based cleaning
