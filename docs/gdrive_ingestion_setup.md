@@ -1,0 +1,139 @@
+# Google Drive Ingestion — Credentials & First Run
+
+Target for the first test: the folder **`documents/marti`** in the My Drive of **marticonstans@gmail.com**, including every subfolder.
+
+## Which credential type, and why
+
+Use an **OAuth 2.0 Desktop-app client**, not a service account.
+
+A service account is an identity with *its own* empty Drive. It cannot see the files in a personal "My Drive" unless each folder is explicitly shared with the service account's email, or a Google Workspace admin grants domain-wide delegation. `marticonstans@gmail.com` is a personal account, so neither option applies. The OAuth flow instead asks *you* to consent in a browser, and the connector then acts with your own read access.
+
+The requested scope is `drive.readonly`. Ingestion never modifies the source of record, and a token that cannot write cannot damage the originals even if the token file leaks.
+
+## Part 1 — Create the OAuth client (Google Cloud Console, ~5 minutes)
+
+1. Open <https://console.cloud.google.com/> and sign in as **marticonstans@gmail.com**. Confirm the account in the top-right avatar before continuing — consenting with the wrong account is the most common cause of "folder not found".
+2. Create a project: click the project selector in the top bar → **New project** → name it `telecogresca-rag` → **Create**, then make sure it is the selected project.
+3. Enable the API: search **"Google Drive API"** in the top search bar → open it → **Enable**.
+4. Configure the consent screen: **APIs & Services → OAuth consent screen**.
+   - User type: **External**, then **Create**.
+   - App name: `Telecogresca RAG Ingestion`; support email and developer email: your own address. Save and continue.
+   - **Scopes:** you can skip this step — the scope is requested by the script itself at run time.
+   - **Test users:** click **Add users** and add `marticonstans@gmail.com`. This step is required. While the app is in "Testing" status, only listed test users may consent.
+   - Save and return to the dashboard.
+5. Create the credential: **APIs & Services → Credentials → Create credentials → OAuth client ID**.
+   - Application type: **Desktop app** (this is what enables the loopback redirect the script uses).
+   - Name: `telecogresca-ingestion-desktop` → **Create**.
+6. In the dialog, click **Download JSON**. You get a file named something like `client_secret_1234-abcd.apps.googleusercontent.com.json`.
+
+## Part 2 — Place the file and configure the project
+
+7. Move the downloaded JSON into the project's `secrets/` folder and rename it exactly:
+
+   ```
+   C:\Users\marti\Documents\TFG\secrets\gdrive-oauth-client.json
+   ```
+
+   In PowerShell, adjusting the source name to match your download:
+
+   ```powershell
+   Move-Item "$env:USERPROFILE\Downloads\client_secret_*.json" `
+             "C:\Users\marti\Documents\TFG\secrets\gdrive-oauth-client.json"
+   ```
+
+8. Nothing else to configure — `.env` already points at that path:
+
+   ```
+   GOOGLE_OAUTH_CLIENT_SECRETS=secrets/gdrive-oauth-client.json
+   GOOGLE_OAUTH_TOKEN_PATH=secrets/gdrive-token.json
+   GDRIVE_ACCOUNT_EMAIL=marticonstans@gmail.com
+   GDRIVE_FOLDER_PATH=documents/marti
+   ```
+
+   Both `secrets/` and `.env` are gitignored, verified with `git check-ignore`. The OAuth client JSON and the token file must never be committed.
+
+## Part 3 — Run the ingestion test
+
+The virtual environment at `.venv` already has every dependency installed.
+
+9. **Dry run first** — discovery only, no downloads. This confirms authentication and that the folder path resolves:
+
+   ```powershell
+   cd C:\Users\marti\Documents\TFG
+   .\.venv\Scripts\python.exe backend\scripts\test_gdrive_ingestion.py --list-only
+   ```
+
+   A browser tab opens the first time. Choose **marticonstans@gmail.com**, and on the "Google hasn't verified this app" screen click **Advanced → Go to Telecogresca RAG Ingestion (unsafe)** — expected for an app in Testing status that you just created yourself. Grant the read-only permission. The refresh token is then cached at `secrets/gdrive-token.json`, so later runs need no browser.
+
+   Expected output: the authenticated email, the resolved folder ID, and one `found ...` line per file.
+
+10. **Full run** — download, extract, and write artifacts:
+
+    ```powershell
+    .\.venv\Scripts\python.exe backend\scripts\test_gdrive_ingestion.py
+    ```
+
+    Start with a subset if the folder is large:
+
+    ```powershell
+    .\.venv\Scripts\python.exe backend\scripts\test_gdrive_ingestion.py --limit 5
+    ```
+
+11. **Inspect the results** in `data/ingestion_test/` (gitignored):
+
+    | Path | Contents |
+    | :--- | :--- |
+    | `manifest.jsonl` | One traceability record per document |
+    | `extracted/<id>.json` | Same record per document, pretty-printed |
+    | `raw/<id>__<name>` | Exact bytes downloaded from Drive |
+    | `summary.json` | Counts plus per-file outcome |
+
+    ```powershell
+    Get-Content data\ingestion_test\summary.json
+    ```
+
+## What the connector does with each file type
+
+| Drive type | Fetched as | Parser | Block granularity |
+| :--- | :--- | :--- | :--- |
+| Google Doc | DOCX export | `python-docx` | Paragraph, with heading context |
+| Google Sheet | XLSX export | `openpyxl` | Sheet |
+| Google Slides / Drawing | PDF export | `pdfplumber` | Page |
+| PDF | Direct | `pdfplumber` | Page |
+| DOCX | Direct | `python-docx` | Paragraph |
+| XLSX | Direct | `openpyxl` | Sheet |
+| TXT / MD / CSV | Direct | encoding-detected decode | Paragraph |
+| HTML | Direct | `beautifulsoup4` | Element |
+
+Shortcuts are skipped (following them would ingest the same document twice under two paths, breaking deduplication). Google Forms and Sites have no export format and are skipped with a reason. Google-native exports are capped by the API at 10 MB.
+
+## Traceability guarantee
+
+Text is never extracted as one flat string. Each block carries a `locator` pointing at its exact position in the source, so a later citation can name the page or section rather than just the file. Each record maps directly onto the schema:
+
+| Record field | Destination column |
+| :--- | :--- |
+| `source.drive_file_id` | `documents.external_id` |
+| `source.source_uri` | `documents.source_uri` |
+| `source.sha256` | `documents.file_hash_sha256` |
+| `source.modified_time` | `documents.external_modified_at` |
+| `source.effective_mime_type` | `documents.mime_type` |
+| `blocks[].heading` | `document_chunks.section_heading` |
+| `blocks[].locator` | Citation payload on the Qdrant point |
+
+`source_type` is fixed to `google_drive`, which together with `external_id` matches the unique index in `002_ingestion_schema.sql` and makes re-runs idempotent once the loader exists.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+| :--- | :--- |
+| `No Google credentials found` | The JSON is not at `secrets/gdrive-oauth-client.json`, or has a different name. |
+| `access_denied` in the browser | `marticonstans@gmail.com` is not in **Test users** on the consent screen. |
+| `No folder named 'documents'` | Consented with a different Google account, or the folder sits elsewhere. Run with `--folder-path "<actual path>"`, or try `--list-only --folder-path ""` to list the Drive root. |
+| `2 folders named 'marti' share the same parent` | Two folders have the same name and parent. Rename one, or set `GDRIVE_FOLDER_ID`. |
+| Warning about the authenticated account | You consented as someone else. Delete `secrets/gdrive-token.json` and re-run. |
+| `no extractable text` warnings | Scanned PDFs with no text layer. They need OCR, which is out of scope for this test; the file is reported rather than silently dropped. |
+
+## Not in this step
+
+This run writes only to local files. Loading into PostgreSQL (`documents`, `document_chunks`), MinIO (raw blobs), and Qdrant (vectors) comes next, along with chunking and embeddings — the manifest format above is what that loader will consume.

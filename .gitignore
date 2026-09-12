@@ -62,8 +62,7 @@ logs/
 qdrant_data/
 pg_data/
 minio_data/
-data/raw/
-data/processed/
+data/
 *.dump
 *.sql.gz
 

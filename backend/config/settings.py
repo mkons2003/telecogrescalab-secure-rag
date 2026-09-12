@@ -35,8 +35,16 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     jwt_secret: str = ""
 
+    # Google Drive. Paths are relative to the repository root.
+    google_oauth_client_secrets: str = "secrets/gdrive-oauth-client.json"
+    google_oauth_token_path: str = "secrets/gdrive-token.json"
     google_application_credentials: str = "secrets/google-service-account.json"
+    gdrive_account_email: str = ""
+    gdrive_folder_path: str = "documents/marti"
     gdrive_folder_id: str = ""
+    gdrive_shared_drive_id: str = ""
+
+    ingest_output_dir: str = "data/ingestion_test"
 
     imap_host: str = ""
     imap_port: int = 993

@@ -1,0 +1,73 @@
+"""Media-type dispatch for extraction.
+
+Dispatch is on the *effective* media type — the format the bytes actually
+arrived in after any Google export — not on the Drive media type. A Google Doc
+reaches this table as DOCX, never as `application/vnd.google-apps.document`.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from ingestion.extraction import docx, html_text, pdf, plain_text, spreadsheet
+from ingestion.extraction.models import ExtractedDocument, UnsupportedMediaTypeError
+from ingestion.gdrive.models import DownloadedFile
+
+Extractor = Callable[[bytes], ExtractedDocument]
+
+EXTRACTORS: dict[str, Extractor] = {
+    "application/pdf": pdf.extract,
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": (
+        docx.extract
+    ),
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": (
+        spreadsheet.extract
+    ),
+    "text/plain": plain_text.extract,
+    "text/markdown": plain_text.extract,
+    "text/csv": plain_text.extract,
+    "text/html": html_text.extract,
+    "application/xhtml+xml": html_text.extract,
+}
+
+# Fallback when Drive reports a generic media type (common for files uploaded
+# from a phone) but the extension is unambiguous.
+EXTENSION_FALLBACKS: dict[str, Extractor] = {
+    ".pdf": pdf.extract,
+    ".docx": docx.extract,
+    ".xlsx": spreadsheet.extract,
+    ".txt": plain_text.extract,
+    ".md": plain_text.extract,
+    ".csv": plain_text.extract,
+    ".html": html_text.extract,
+    ".htm": html_text.extract,
+}
+
+SUPPORTED_MEDIA_TYPES: frozenset[str] = frozenset(EXTRACTORS)
+
+
+def extract(downloaded: DownloadedFile) -> ExtractedDocument:
+    """Extract text from downloaded bytes, or say why it cannot be done."""
+    extractor = EXTRACTORS.get(downloaded.effective_mime_type)
+
+    if extractor is None:
+        name = downloaded.suggested_filename.lower()
+        for extension, candidate in EXTENSION_FALLBACKS.items():
+            if name.endswith(extension):
+                extractor = candidate
+                break
+
+    if extractor is None:
+        raise UnsupportedMediaTypeError(
+            f"No extractor for {downloaded.effective_mime_type!r} "
+            f"({downloaded.suggested_filename})"
+        )
+
+    return extractor(downloaded.content)
+
+
+def is_supported(media_type: str, filename: str) -> bool:
+    if media_type in EXTRACTORS:
+        return True
+    lowered = filename.lower()
+    return any(lowered.endswith(ext) for ext in EXTENSION_FALLBACKS)

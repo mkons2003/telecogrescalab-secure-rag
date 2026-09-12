@@ -40,13 +40,16 @@ See [`docs/mcp_architecture.md`](docs/mcp_architecture.md) for the authorization
 │   ├── config/              # Data-layer settings
 │   ├── db/                  # PostgreSQL / Qdrant / MinIO clients (Phase 2)
 │   ├── ingestion/
-│   │   ├── gdrive/          # Google Drive connector
+│   │   ├── gdrive/          # Drive auth, folder walk, export/download
+│   │   ├── extraction/      # PDF/DOCX/XLSX/TXT/HTML → located text blocks
+│   │   ├── records.py       # Traceability record mapped to the DB schema
 │   │   ├── gmail/           # Gmail / IMAP connector
 │   │   ├── cleaners/        # Regex / rule-based cleaning
 │   │   ├── chunking/        # Token-aware splitting
 │   │   ├── embedding/       # OpenAI embeddings
 │   │   └── worker.py        # Worker entrypoint (placeholder)
-│   ├── tests/               # RBAC enforcement tests
+│   ├── scripts/             # test_gdrive_ingestion.py (first live run)
+│   ├── tests/               # RBAC + extraction tests
 │   ├── Dockerfile
 │   ├── requirements.txt
 │   └── pyproject.toml
@@ -84,11 +87,26 @@ The Python packages live under `backend/` (not a top-level `src/`) so they match
    pip install -r backend/requirements.txt
    ```
 
-4. Run the RBAC tests:
+4. Run the tests:
 
    ```bash
    cd backend && pytest
    ```
+
+## First ingestion test (Google Drive)
+
+Set up an OAuth client and run a live read of a Drive folder, writing text plus
+full provenance to `data/ingestion_test/` without touching the databases:
+
+```powershell
+.\.venv\Scripts\python.exe backend\scripts\test_gdrive_ingestion.py --list-only
+.\.venv\Scripts\python.exe backend\scripts\test_gdrive_ingestion.py
+```
+
+Step-by-step credential setup is in
+[`docs/gdrive_ingestion_setup.md`](docs/gdrive_ingestion_setup.md). A personal
+"My Drive" requires the OAuth flow: a service account has its own empty Drive
+and cannot see those files.
 
 The MCP server needs an OAuth 2.1 authorization server (any OIDC provider) before it can serve traffic; point `MCP_OAUTH_*` at it. Do not run ingestion jobs until Phase 2 connectors are implemented.
 
