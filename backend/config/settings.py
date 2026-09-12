@@ -51,6 +51,22 @@ class Settings(BaseSettings):
 
     ingest_output_dir: str = "data/ingestion_test"
 
+    # ── Loading: chunking, embedding, and the RBAC tag ───────────────────
+    qdrant_collection: str = "telecogresca_chunks"
+    embedding_model: str = "text-embedding-3-small"
+    # 0 keeps the model's native width; text-embedding-3-* can be shortened.
+    embedding_dimensions: int = 0
+    embedding_batch_size: int = 64
+    chunk_max_tokens: int = 512
+    chunk_overlap_tokens: int = 64
+
+    # Tag assigned when no folder rule matches. Must stay the most restrictive
+    # tag available: an unclassified document should be readable by nobody
+    # rather than by everybody.
+    ingest_default_tag: str = "restricted"
+    # Optional `folder=tag` rules, first match wins, e.g. "actes=internal".
+    ingest_tag_rules: str = ""
+
     imap_host: str = ""
     imap_port: int = 993
     imap_user: str = ""
