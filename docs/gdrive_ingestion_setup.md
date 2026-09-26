@@ -97,14 +97,15 @@ The virtual environment at `.venv` already has every dependency installed.
 | Drive type | Fetched as | Parser | Block granularity |
 | :--- | :--- | :--- | :--- |
 | Google Doc | DOCX export | `python-docx` | Paragraph, with heading context |
-| Google Sheet | XLSX export | `openpyxl` | Sheet |
+| Google Sheet | XLSX export | `pandas` + `openpyxl` | Sheet, one labelled row per record |
 | Google Slides / Drawing | PDF export | `pdfplumber` | Page |
 | PDF | Direct | `pdfplumber` | Page |
 | DOCX | Direct | `python-docx` | Paragraph |
 | DOC (Word 97-2003) | Direct | `olefile` + piece table | Paragraph |
 | ODT (LibreOffice) | Direct | `zipfile` + `ElementTree` | Paragraph, heading, note, table |
 | RTF | Direct | control-word stripper | Paragraph |
-| XLSX | Direct | `openpyxl` | Sheet |
+| XLSX | Direct | `pandas` + `openpyxl` | Sheet, one labelled row per record |
+| XLS (Excel 97-2003) | Direct | `pandas` + `xlrd` | Sheet, one labelled row per record |
 | TXT / MD / CSV | Direct | encoding-detected decode | Paragraph |
 | HTML | Direct | `beautifulsoup4` | Element |
 
@@ -118,6 +119,12 @@ assistant quote things the document does not say: Word field *instructions* (the
 `HYPERLINK "http://…"` formula behind a link caption) and ODF tracked-change
 deletions (sentences the author removed). Footnotes and comments are kept, but as
 their own blocks rather than spliced into the sentence that references them.
+
+Spanish DNI and NIE numbers are replaced with `[DNI_REDACTAT]` as soon as a
+file is extracted, and again when blocks are chunked, so an identifier cannot
+reach Qdrant. Only values whose control letter matches the official check are
+redacted; a bare budget figure is left alone. Spreadsheet rows are written as
+`Column: value` pairs so a chunk still names the column it came from.
 
 Shortcuts are skipped (following them would ingest the same document twice under two paths, breaking deduplication). Google Forms and Sites have no export format and are skipped with a reason. Google-native exports are capped by the API at 10 MB.
 

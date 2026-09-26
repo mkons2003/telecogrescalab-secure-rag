@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from ingestion.cleaners.pii import sanitize_document
 from ingestion.extraction import (
     docx,
     html_text,
@@ -31,6 +32,8 @@ EXTRACTORS: dict[str, Extractor] = {
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": (
         spreadsheet.extract
     ),
+    # Legacy BIFF workbooks. Same extractor; it picks xlrd from the OLE header.
+    "application/vnd.ms-excel": spreadsheet.extract,
     # Legacy Word. Drive also reports the two older aliases for files uploaded
     # by some clients, and all three are the same OLE2 container.
     "application/msword": legacy_doc.extract,
@@ -55,6 +58,7 @@ EXTENSION_FALLBACKS: dict[str, Extractor] = {
     ".odt": odt.extract,
     ".rtf": legacy_doc.extract,
     ".xlsx": spreadsheet.extract,
+    ".xls": spreadsheet.extract,
     ".txt": plain_text.extract,
     ".md": plain_text.extract,
     ".csv": plain_text.extract,
@@ -82,7 +86,9 @@ def extract(downloaded: DownloadedFile) -> ExtractedDocument:
             f"({downloaded.suggested_filename})"
         )
 
-    return extractor(downloaded.content)
+    # Redact before the record is written. Chunking sanitizes again so a
+    # previously extracted artifact cannot reach the embedder with a DNI.
+    return sanitize_document(extractor(downloaded.content))
 
 
 def is_supported(media_type: str, filename: str) -> bool:

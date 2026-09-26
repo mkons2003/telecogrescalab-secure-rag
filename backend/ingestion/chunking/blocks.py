@@ -27,6 +27,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from ingestion.cleaners.pii import sanitize_text
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_TOKENS = 512
@@ -69,6 +71,9 @@ def chunk_blocks(
     pending: list[tuple[dict[str, Any], int]] = []
 
     for block in blocks:
+        # Second choke point: artifacts extracted before redaction was added
+        # still pass through here on the way to the embedder.
+        block = _redacted(block)
         text = str(block.get("text") or "").strip()
         if not text:
             continue
@@ -93,6 +98,16 @@ def chunk_blocks(
         chunks.append(_build(len(chunks), pending))
 
     return tuple(chunks)
+
+
+def _redacted(block: dict[str, Any]) -> dict[str, Any]:
+    """Copy a block with DNI/NIE removed from the text and the heading."""
+    prepared = dict(block)
+    prepared["text"] = sanitize_text(str(block.get("text") or ""))
+    heading = block.get("heading")
+    if isinstance(heading, str) and heading:
+        prepared["heading"] = sanitize_text(heading)
+    return prepared
 
 
 def _total(members: Sequence[tuple[dict[str, Any], int]]) -> int:
