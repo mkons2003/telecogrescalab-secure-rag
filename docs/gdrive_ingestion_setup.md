@@ -97,15 +97,15 @@ The virtual environment at `.venv` already has every dependency installed.
 | Drive type | Fetched as | Parser | Block granularity |
 | :--- | :--- | :--- | :--- |
 | Google Doc | DOCX export | `python-docx` | Paragraph, with heading context |
-| Google Sheet | XLSX export | `pandas` + `openpyxl` | Sheet, one labelled row per record |
+| Google Sheet | XLSX export | `pandas` + `openpyxl` | Every sheet; each row tagged `[Pestanya: …]` |
 | Google Slides / Drawing | PDF export | `pdfplumber` | Page |
 | PDF | Direct | `pdfplumber` | Page |
 | DOCX | Direct | `python-docx` | Paragraph |
 | DOC (Word 97-2003) | Direct | `olefile` + piece table | Paragraph |
 | ODT (LibreOffice) | Direct | `zipfile` + `ElementTree` | Paragraph, heading, note, table |
 | RTF | Direct | control-word stripper | Paragraph |
-| XLSX | Direct | `pandas` + `openpyxl` | Sheet, one labelled row per record |
-| XLS (Excel 97-2003) | Direct | `pandas` + `xlrd` | Sheet, one labelled row per record |
+| XLSX | Direct | `pandas` + `openpyxl` | Every sheet; each row tagged `[Pestanya: …]` |
+| XLS (Excel 97-2003) | Direct | `pandas` + `xlrd` | Every sheet; each row tagged `[Pestanya: …]` |
 | TXT / MD / CSV | Direct | encoding-detected decode | Paragraph |
 | HTML | Direct | `beautifulsoup4` | Element |
 

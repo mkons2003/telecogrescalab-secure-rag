@@ -28,7 +28,7 @@ _OLE_MAGIC = b"\xd0\xcf\x11\xe0"
 
 
 def extract(content: bytes) -> ExtractedDocument:
-    """Extract one text block per non-empty sheet."""
+    """Extract one text block per non-empty sheet, including hidden ones."""
     if not content:
         return ExtractedDocument(
             blocks=(), backend="pandas", warnings=("empty spreadsheet",)
@@ -48,7 +48,7 @@ def extract(content: bytes) -> ExtractedDocument:
 
     blocks: list[TextBlock] = []
     for title, frame in frames.items():
-        text, truncated = _sheet_text(frame)
+        text, truncated = _sheet_text(frame, title)
         if truncated:
             warnings.append(f"sheet {title!r}: truncated at {MAX_ROWS_PER_SHEET} rows")
         if not text:
@@ -81,16 +81,21 @@ def _read_sheets(
         io.BytesIO(content), read_only=True, data_only=True, keep_links=False
     )
     try:
-        for sheet in workbook.worksheets:
+        # sheetnames, not workbook.active: every tab is a separate section.
+        for name in workbook.sheetnames:
+            sheet = workbook[name]
+            if not hasattr(sheet, "iter_rows"):
+                warnings.append(f"sheet {name!r}: not a worksheet")
+                continue
             rows: list[list[object]] = []
             for row_index, row in enumerate(sheet.iter_rows(values_only=True), start=1):
                 if row_index > MAX_ROWS_PER_SHEET:
                     warnings.append(
-                        f"sheet {sheet.title!r}: truncated at {MAX_ROWS_PER_SHEET} rows"
+                        f"sheet {name!r}: truncated at {MAX_ROWS_PER_SHEET} rows"
                     )
                     break
                 rows.append(list(row))
-            frames[sheet.title] = pd.DataFrame(rows)
+            frames[name] = pd.DataFrame(rows)
     finally:
         workbook.close()
     return frames, "pandas+openpyxl", warnings
@@ -103,22 +108,26 @@ def _read_xls(content: bytes) -> tuple[dict[str, pd.DataFrame], list[str]]:
     book = xlrd.open_workbook(file_contents=content)
     frames: dict[str, pd.DataFrame] = {}
     warnings: list[str] = []
-    for sheet in book.sheets():
+    # sheet_names(), not sheet_by_index(0): a budget workbook is many tabs.
+    for name in book.sheet_names():
+        sheet = book.sheet_by_name(name)
         if sheet.nrows > MAX_ROWS_PER_SHEET:
-            warnings.append(
-                f"sheet {sheet.name!r}: truncated at {MAX_ROWS_PER_SHEET} rows"
-            )
+            warnings.append(f"sheet {name!r}: truncated at {MAX_ROWS_PER_SHEET} rows")
         limit = min(sheet.nrows, MAX_ROWS_PER_SHEET)
         rows = [
             [sheet.cell_value(row, column) for column in range(sheet.ncols)]
             for row in range(limit)
         ]
-        frames[sheet.name] = pd.DataFrame(rows)
+        frames[name] = pd.DataFrame(rows)
     return frames, warnings
 
 
-def _sheet_text(frame: pd.DataFrame) -> tuple[str, bool]:
-    """Render a sheet as one `Header: value` line per data row."""
+def _sheet_text(frame: pd.DataFrame, title: str) -> tuple[str, bool]:
+    """Render a sheet as one labelled line per data row.
+
+    The tab name is on every line. A later chunk split must still be able to
+    say which sheet a row came from, not only which file.
+    """
     if frame.empty:
         return "", False
 
@@ -145,7 +154,7 @@ def _sheet_text(frame: pd.DataFrame) -> tuple[str, bool]:
             if not _blank(value)
         ]
         if pairs:
-            lines.append(" | ".join(pairs))
+            lines.append(f"[Pestanya: {title}] " + " | ".join(pairs))
     return "\n".join(lines), truncated
 
 

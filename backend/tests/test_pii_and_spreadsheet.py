@@ -163,6 +163,50 @@ def test_corrupt_workbook_is_reported() -> None:
     assert any("unreadable spreadsheet" in warning for warning in extracted.warnings)
 
 
+def test_every_sheet_is_extracted_and_keeps_its_name_in_the_chunk() -> None:
+    """A workbook like Foodtrucks 2024.xlsx must not stop at the active tab."""
+    workbook = Workbook()
+    first = workbook.active
+    first.title = "Foodtrucks"
+    first.append(["Nom", "Zona"])
+    first.append(["Taco", "Nord"])
+    second = workbook.create_sheet("Begudes")
+    second.append(["Producte", "Preu"])
+    second.append(["Aigua", 1])
+    hidden = workbook.create_sheet("Intern")
+    hidden.sheet_state = "hidden"
+    hidden.append(["Nota"])
+    hidden.append(["No publicar"])
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+
+    extracted = extract_sheet(buffer.getvalue())
+    titles = [block.heading for block in extracted.blocks]
+    assert titles == ["Foodtrucks", "Begudes", "Intern"]
+
+    chunks = chunk_blocks(
+        [block.as_dict() for block in extracted.blocks],
+        max_tokens=40,
+        overlap_tokens=0,
+        count_tokens=lambda text: max(1, len(text) // 4),
+    )
+    indexed = "\n".join(chunk.text for chunk in chunks)
+    assert "[Pestanya: Foodtrucks] Nom: Taco | Zona: Nord" in indexed
+    assert "[Pestanya: Begudes] Producte: Aigua | Preu: 1" in indexed
+    assert "[Pestanya: Intern] Nota: No publicar" in indexed
+
+
+def test_xls_reads_every_sheet() -> None:
+    content = (Path(__file__).parent / "fixtures" / "multisheet.xls").read_bytes()
+
+    extracted = extract_sheet(content)
+
+    assert [block.heading for block in extracted.blocks] == ["Foodtrucks", "Begudes"]
+    text = extracted.text
+    assert "[Pestanya: Foodtrucks] Nom: Taco | Zona: Nord" in text
+    assert "[Pestanya: Begudes] Producte: Aigua | Preu: 1" in text
+
+
 def test_xls_is_supported_and_uses_xlrd() -> None:
     content = (Path(__file__).parent / "fixtures" / "sample.xls").read_bytes()
 
