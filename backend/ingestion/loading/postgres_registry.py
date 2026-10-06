@@ -62,6 +62,7 @@ class ChunkRow:
     section_heading: str | None
     source_locators: tuple[dict[str, Any], ...]
     qdrant_point_id: uuid.UUID
+    tag_id: int | None = None
 
 
 def connect(settings):
@@ -314,9 +315,11 @@ def replace_chunks(
             INSERT INTO document_chunks (
                 chunk_id, document_id, chunk_index, chunk_text, char_count,
                 qdrant_point_id, embedding_model, token_count, section_heading,
-                source_locators
+                source_locators, tag_id
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, COALESCE(%s, (
+                SELECT tag_id FROM documents WHERE document_id = %s
+            )))
             """,
             [
                 (
@@ -330,6 +333,8 @@ def replace_chunks(
                     chunk.token_count,
                     chunk.section_heading,
                     json.dumps(list(chunk.source_locators)),
+                    chunk.tag_id,
+                    document_id,
                 )
                 for chunk in chunks
             ],
@@ -351,3 +356,181 @@ def mark_vectors_indexed(conn, document_id: uuid.UUID, *, embedding_model: str) 
             """,
             (embedding_model, document_id),
         )
+
+
+def apply_section_rbac_schema(conn) -> None:
+    """Run 005 on an already-initialized volume that never saw that file."""
+    from pathlib import Path
+
+    sql_path = Path(__file__).resolve().parents[3] / "db" / "init" / "005_section_rbac.sql"
+    script = sql_path.read_text(encoding="utf-8")
+    with conn.cursor() as cur:
+        cur.execute(script)
+
+
+def lookup_user_grants(
+    conn, subject: str
+) -> tuple[int, str, tuple[str, ...], bool] | None:
+    """Return (user_id, role_name, allowed_tags, sees_all) for an OAuth subject."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT user_id, role_name, allowed_tags, sees_all
+              FROM v_user_allowed_tags
+             WHERE oauth_subject = %s
+            """,
+            (subject,),
+        )
+        row = cur.fetchone()
+    if row is None:
+        return None
+    tags = tuple(tag for tag in (row[2] or []) if tag)
+    return int(row[0]), str(row[1]), tags, bool(row[3])
+
+
+def insert_audit(
+    conn,
+    *,
+    user_id: int | None,
+    action: str,
+    response_status: str,
+    query_text: str | None = None,
+    response_text: str | None = None,
+    chunks_returned: tuple[str, ...] = (),
+    mcp_tool_name: str | None = None,
+    mcp_client_id: str | None = None,
+    mcp_request_id: str | None = None,
+    granted_scopes: tuple[str, ...] = (),
+    allowed_tags: tuple[str, ...] = (),
+) -> None:
+    """Append one audit row. Never update or delete."""
+    chunk_ids = None
+    if chunks_returned:
+        chunk_ids = [uuid.UUID(str(chunk_id)) for chunk_id in chunks_returned]
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO audit_logs (
+                user_id, action, query_text, response_text, chunks_returned,
+                response_status, mcp_tool_name, mcp_client_id, mcp_request_id,
+                granted_scopes, allowed_tags
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                user_id,
+                action,
+                query_text,
+                response_text,
+                chunk_ids,
+                response_status,
+                mcp_tool_name,
+                mcp_client_id,
+                mcp_request_id,
+                list(granted_scopes) or None,
+                list(allowed_tags) or None,
+            ),
+        )
+
+
+def authorized_chunks(
+    conn,
+    chunk_ids: Sequence[str],
+    allowed_tags: Sequence[str],
+) -> list[dict[str, Any]]:
+    """Return chunk text only when the document tag is in `allowed_tags`.
+
+    Qdrant is untrusted for authorization: ids it returns are re-checked here
+    before any text leaves PostgreSQL.
+    """
+    if not chunk_ids or not allowed_tags:
+        return []
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT dc.chunk_id, dc.chunk_text, dc.chunk_index,
+                   d.document_id, d.filename, t.tag_name
+              FROM document_chunks dc
+              JOIN documents d ON d.document_id = dc.document_id
+              JOIN document_tags t ON t.tag_id = COALESCE(dc.tag_id, d.tag_id)
+             WHERE dc.chunk_id = ANY(%s)
+               AND d.is_deleted = FALSE
+               AND t.tag_name = ANY(%s)
+            """,
+            (list(chunk_ids), list(allowed_tags)),
+        )
+        columns = [desc[0] for desc in cur.description]
+        return [dict(zip(columns, row, strict=True)) for row in cur.fetchall()]
+
+
+def authorized_chunk(
+    conn, chunk_id: str, allowed_tags: Sequence[str]
+) -> dict[str, Any] | None:
+    rows = authorized_chunks(conn, [chunk_id], allowed_tags)
+    return rows[0] if rows else None
+
+
+def authorized_document(
+    conn, document_id: str, allowed_tags: Sequence[str]
+) -> dict[str, Any] | None:
+    if not allowed_tags:
+        return None
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT d.document_id, d.filename, d.mime_type, d.source_uri,
+                   d.ingested_at, d.chunk_count, t.tag_name
+              FROM documents d
+              JOIN document_tags t ON t.tag_id = d.tag_id
+             WHERE d.document_id = %s
+               AND d.is_deleted = FALSE
+               AND t.tag_name = ANY(%s)
+            """,
+            (document_id, list(allowed_tags)),
+        )
+        row = cur.fetchone()
+    if row is None:
+        return None
+    columns = [
+        "document_id",
+        "filename",
+        "mime_type",
+        "source_uri",
+        "ingested_at",
+        "chunk_count",
+        "tag_name",
+    ]
+    return dict(zip(columns, row, strict=True))
+
+
+def soft_delete_missing(
+    conn, *, source_type: str, keep_external_ids: Sequence[str]
+) -> list[str]:
+    """Mark source documents not in this run as deleted. Return their UUIDs."""
+    keep = list(keep_external_ids)
+    with conn.cursor() as cur:
+        if keep:
+            cur.execute(
+                """
+                UPDATE documents
+                   SET is_deleted = TRUE
+                 WHERE source_type = %s
+                   AND is_deleted = FALSE
+                   AND external_id <> ALL(%s)
+             RETURNING document_id
+                """,
+                (source_type, keep),
+            )
+        else:
+            cur.execute(
+                """
+                UPDATE documents
+                   SET is_deleted = TRUE
+                 WHERE source_type = %s
+                   AND is_deleted = FALSE
+             RETURNING document_id
+                """,
+                (source_type,),
+            )
+        return [str(row[0]) for row in cur.fetchall()]
+

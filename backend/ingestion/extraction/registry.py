@@ -88,7 +88,15 @@ def extract(downloaded: DownloadedFile) -> ExtractedDocument:
 
     # Redact before the record is written. Chunking sanitizes again so a
     # previously extracted artifact cannot reach the embedder with a DNI.
-    return sanitize_document(extractor(downloaded.content))
+    # Spreadsheet lines name the file here; other extractors gain that prefix
+    # later, when the loader chunks them.
+    if extractor is spreadsheet.extract:
+        document = spreadsheet.extract(
+            downloaded.content, filename=downloaded.file.name
+        )
+    else:
+        document = extractor(downloaded.content)
+    return sanitize_document(document)
 
 
 def is_supported(media_type: str, filename: str) -> bool:

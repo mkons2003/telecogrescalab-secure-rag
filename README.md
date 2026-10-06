@@ -12,7 +12,7 @@ Hybrid stack with a clear split of workloads, reached exclusively through an MCP
 | :--- | :--- | :--- |
 | Protocol boundary | **MCP server** (`mcp` SDK v2) | Publishes RAG capabilities as tools/resources; authorizes every call |
 | Relational core | PostgreSQL 16 | Users, RBAC, document registry, email metadata, audit logs |
-| Vector store | Qdrant | Chunk embeddings with **payload pre-filtering** for RBAC |
+| Vector store | Qdrant | Hybrid dense + BM25 retrieval, payload pre-filtered for RBAC |
 | Object storage | MinIO | Raw PDF / DOCX / EML blobs (never exposed over MCP) |
 | Backend | Python 3.11+ | MCP server + ingestion worker (Phase 2) + FastAPI web API (Phase 4) |
 
@@ -20,7 +20,7 @@ The LLM host (Claude, or any MCP-capable agent) is the **client**; this system i
 
 **Ingestion:** Google Drive (minutes) is implemented — discovery, extraction with per-block source locators, block-aware chunking, embeddings, and idempotent loading into PostgreSQL + Qdrant + MinIO. Gmail API / IMAP (emails) is still planned.
 
-See [`docs/mcp_architecture.md`](docs/mcp_architecture.md) for the authorization design, and `database_architecture.md` / `implementation_plan.md` for the storage rationale and roadmap.
+See [`docs/mcp_architecture.md`](docs/mcp_architecture.md) for the authorization design, [`docs/rag_architecture.md`](docs/rag_architecture.md) for the two-stage hybrid retriever, and `database_architecture.md` / `implementation_plan.md` for the storage rationale and roadmap.
 
 ## Project layout
 
@@ -46,6 +46,7 @@ See [`docs/mcp_architecture.md`](docs/mcp_architecture.md) for the authorization
 │   │   ├── gmail/           # Gmail / IMAP connector
 │   │   ├── cleaners/        # Regex / rule-based cleaning
 │   │   ├── chunking/        # Block-aware, token-budgeted splitting
+│   │   ├── retrieval/       # Hybrid search (dense + BM25) and local rerank
 │   │   ├── embedding/       # OpenAI embeddings (+ offline deterministic)
 │   │   ├── loading/         # MinIO / PostgreSQL / Qdrant sinks and ordering
 │   │   └── worker.py        # Worker entrypoint (placeholder)

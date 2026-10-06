@@ -21,6 +21,7 @@ from ingestion.loading import ids, minio_store
 from ingestion.loading import qdrant_index as vectors
 from ingestion.loading.artifacts import ArtifactError, read_artifacts, verify_raw
 from ingestion.loading.tags import TagRuleError, build_policy, parse_tag_rules
+from ingestion.retrieval.filter import MissingTagFilterError, tag_filter
 
 
 def counter(text: str) -> int:
@@ -125,6 +126,11 @@ def test_explicit_override_beats_rules() -> None:
 def test_malformed_rule_is_rejected_rather_than_ignored() -> None:
     with pytest.raises(TagRuleError):
         parse_tag_rules("actes")
+
+
+def test_empty_tag_filter_is_refused() -> None:
+    with pytest.raises(MissingTagFilterError):
+        tag_filter(())
 
 
 # ── Identifiers ──────────────────────────────────────────────────────────
@@ -351,6 +357,7 @@ def test_tag_filter_excludes_other_tags(qdrant) -> None:
     hits = qdrant.query_points(
         collection_name="chunks",
         query=embedder.embed(["pressupost"])[0],
+        using=vectors.DENSE_VECTOR,
         query_filter=models.Filter(
             must=[
                 models.FieldCondition(
@@ -363,3 +370,45 @@ def test_tag_filter_excludes_other_tags(qdrant) -> None:
 
     assert hits, "filtered search returned nothing"
     assert {hit.payload["tag"] for hit in hits} == {"internal"}
+
+
+class _RecordingUpsert:
+    """Stand-in that records batch sizes instead of talking to Qdrant."""
+
+    def __init__(self, *, fail_above: int | None = None, fail_times: int = 0) -> None:
+        self.calls: list[int] = []
+        self.fail_above = fail_above
+        self.fail_times = fail_times
+
+    def upsert(self, collection_name: str, points, wait: bool = True) -> None:
+        count = len(points)
+        if self.fail_above is not None and count > self.fail_above:
+            raise RuntimeError(
+                "Payload error: JSON payload is larger than allowed (limit: 33554432 bytes)"
+            )
+        if self.fail_times > 0:
+            self.fail_times -= 1
+            raise ConnectionError("connection reset")
+        self.calls.append(count)
+
+
+def test_upsert_never_sends_more_points_than_the_batch_size() -> None:
+    client = _RecordingUpsert()
+    document = "55555555-5555-5555-8555-555555555555"
+    vectors.upsert_points(client, "chunks", points_for(document, 250, tag="internal"), batch_size=100)
+    assert client.calls == [100, 100, 50]
+
+
+def test_oversized_payload_is_split_and_retried() -> None:
+    client = _RecordingUpsert(fail_above=10)
+    document = "66666666-6666-5666-8666-666666666666"
+    vectors.upsert_points(client, "chunks", points_for(document, 25, tag="internal"), batch_size=25)
+    assert sum(client.calls) == 25
+    assert all(size <= 10 for size in client.calls)
+
+
+def test_transient_upsert_failure_is_retried() -> None:
+    client = _RecordingUpsert(fail_times=1)
+    document = "77777777-7777-5777-8777-777777777777"
+    vectors.upsert_points(client, "chunks", points_for(document, 3, tag="internal"), batch_size=10)
+    assert client.calls == [3]

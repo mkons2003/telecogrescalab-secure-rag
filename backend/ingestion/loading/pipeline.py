@@ -32,8 +32,10 @@ from ingestion.embedding import EmbeddingError
 from ingestion.loading import ids, minio_store, postgres_registry
 from ingestion.loading import qdrant_index as vectors
 from ingestion.loading.artifacts import Artifact, verify_raw
+from ingestion.loading.classify import headings_from_blocks
 from ingestion.loading.postgres_registry import ChunkRow, DocumentState
 from ingestion.loading.tags import TagPolicy
+from ingestion.retrieval.sparse import encode as encode_sparse
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +73,7 @@ class LoadContext:
     job_id: Any = None
     force: bool = False
     reclassify: bool = False
+    upsert_batch_size: int = 100
 
 
 def load_document(
@@ -113,7 +116,8 @@ def load_document(
     key = _store_raw(artifact, ctx, report)
     tag_name = _tag_for(artifact, state, ctx)
     document_id = _write_registry(conn, artifact, chunks, ctx, key, tag_name)
-    rows = _chunk_rows(document_id, chunks)
+    tag_id = postgres_registry.tag_id_for(conn, tag_name)
+    rows = _chunk_rows(document_id, chunks, tag_id=tag_id)
     postgres_registry.replace_chunks(
         conn, document_id, rows, embedding_model=ctx.embedder.model
     )
@@ -183,7 +187,11 @@ def _tag_for(artifact: Artifact, state: DocumentState | None, ctx: LoadContext) 
     A load must not silently reclassify a document an administrator has already
     placed: widening a tag grants read access to every role that holds it.
     """
-    resolved = ctx.policy.resolve(artifact.folder_path)
+    resolved = ctx.policy.resolve(
+        artifact.folder_path,
+        filename=artifact.filename,
+        headings=headings_from_blocks(artifact.blocks),
+    )
     if state is None or state.tag_name == resolved:
         return resolved
 
@@ -230,7 +238,9 @@ def _write_registry(
     )
 
 
-def _chunk_rows(document_id: Any, chunks: Sequence[Chunk]) -> list[ChunkRow]:
+def _chunk_rows(
+    document_id: Any, chunks: Sequence[Chunk], *, tag_id: int
+) -> list[ChunkRow]:
     return [
         ChunkRow(
             chunk_id=ids.chunk_id(document_id, chunk.index),
@@ -240,6 +250,7 @@ def _chunk_rows(document_id: Any, chunks: Sequence[Chunk]) -> list[ChunkRow]:
             section_heading=chunk.heading,
             source_locators=chunk.locators,
             qdrant_point_id=ids.point_id(document_id, chunk.index),
+            tag_id=tag_id,
         )
         for chunk in chunks
     ]
@@ -263,11 +274,17 @@ def _write_vectors(
         vectors.VectorPoint(
             point_id=str(row.qdrant_point_id),
             vector=list(vector),
+            sparse=encode_sparse(chunk.text),
             payload=payload_for(artifact, chunk, row, document_id, tag_name),
         )
         for chunk, row, vector in zip(chunks, rows, embedded, strict=True)
     ]
-    vectors.upsert_points(ctx.vector_client, ctx.collection, points)
+    vectors.upsert_points(
+        ctx.vector_client,
+        ctx.collection,
+        points,
+        batch_size=ctx.upsert_batch_size,
+    )
     vectors.delete_points_beyond(
         ctx.vector_client, ctx.collection, str(document_id), len(points)
     )

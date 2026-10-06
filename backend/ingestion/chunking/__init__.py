@@ -5,6 +5,7 @@ from ingestion.chunking.blocks import (
     DEFAULT_OVERLAP_TOKENS,
     Chunk,
     chunk_blocks,
+    contextualize,
     token_counter,
 )
 
@@ -13,5 +14,6 @@ __all__ = [
     "DEFAULT_OVERLAP_TOKENS",
     "Chunk",
     "chunk_blocks",
+    "contextualize",
     "token_counter",
 ]

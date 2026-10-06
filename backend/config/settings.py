@@ -45,7 +45,7 @@ class Settings(BaseSettings):
     google_oauth_token_json: str = ""
     google_service_account_json: str = ""
     gdrive_account_email: str = ""
-    gdrive_folder_path: str = "documents/marti"
+    gdrive_folder_path: str = "TFG/TELECOGRESCA-RAG"
     gdrive_folder_id: str = ""
     gdrive_shared_drive_id: str = ""
 
@@ -57,8 +57,18 @@ class Settings(BaseSettings):
     # 0 keeps the model's native width; text-embedding-3-* can be shortened.
     embedding_dimensions: int = 0
     embedding_batch_size: int = 64
-    chunk_max_tokens: int = 512
-    chunk_overlap_tokens: int = 64
+    # ~200 words. Short enough that an exact name is not diluted in a page,
+    # with a small overlap so a cut sentence survives into the next chunk.
+    chunk_max_tokens: int = 256
+    chunk_overlap_tokens: int = 24
+    # First stage returns this many fused candidates; the local reranker keeps
+    # retrieval_top_k of them for the generator. 50/10 so a list query
+    # (foodtrucks 2019) is not crowded out by a larger neighbouring workbook.
+    retrieval_candidates: int = 50
+    retrieval_top_k: int = 10
+    # Points per Qdrant upsert. The HTTP body is capped at 32 MiB; a wide
+    # spreadsheet must not go in a single request.
+    qdrant_upsert_batch_size: int = 100
 
     # Tag assigned when no folder rule matches. Must stay the most restrictive
     # tag available: an unclassified document should be readable by nobody

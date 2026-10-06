@@ -33,6 +33,9 @@ class MCPSettings(BaseSettings):
     # Escape hatch for local stdio experiments only. Must stay False for any
     # deployed configuration: it bypasses token verification entirely.
     allow_unauthenticated_stdio: bool = False
+    # When the stdio escape hatch is on, resolve this oauth_subject against
+    # PostgreSQL (e.g. role:propaganda). Empty still fail-closes (no tags).
+    dev_subject: str = ""
 
 
 @lru_cache(maxsize=1)

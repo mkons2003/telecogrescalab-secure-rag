@@ -47,3 +47,15 @@ def test_role_without_tags_cannot_search() -> None:
 def test_granted_tags_become_the_filter() -> None:
     caller = principal(granted=(scopes.RAG_SEARCH,), tags=("bar_ops", "general"))
     assert assert_pre_filter(caller, "search_knowledge_base") == ("bar_ops", "general")
+
+
+def test_ask_tool_requires_read_scope() -> None:
+    with pytest.raises(AuthorizationError):
+        require_scopes(principal(granted=(scopes.RAG_SEARCH,)), "ask_knowledge_base")
+
+
+def test_ask_tool_grants_when_both_scopes_present() -> None:
+    require_scopes(
+        principal(granted=(scopes.RAG_SEARCH, scopes.RAG_READ_DOCUMENT)),
+        "ask_knowledge_base",
+    )

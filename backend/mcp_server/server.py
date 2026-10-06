@@ -18,6 +18,7 @@ from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver import MCPServer
 from pydantic import AnyHttpUrl
 
+from config.settings import Settings, get_settings
 from mcp_server.auth.token_verifier import IntrospectionTokenVerifier
 from mcp_server.config import MCPSettings, mcp_settings
 from mcp_server.rbac import scopes as scope_registry
@@ -35,23 +36,40 @@ class StackClients:
     built here are created once per process rather than per session.
     """
 
+    settings: Settings | None = None
     pg_pool: object | None = None
     qdrant: object | None = None
     minio: object | None = None
+    rerank_score_fn: object | None = None
 
 
 @asynccontextmanager
 async def lifespan(_: MCPServer) -> AsyncIterator[StackClients]:
-    """Open and close the data-layer clients.
+    """Open data-layer clients used by authorized retrieval."""
+    from ingestion.loading import postgres_registry
+    from ingestion.loading import qdrant_index as vectors
 
-    Client construction lands in Phase 2 with `backend/db/`; the server starts
-    today with empty handles so the authorization surface can be exercised.
-    """
-    clients = StackClients()
+    app_settings = get_settings()
+    clients = StackClients(settings=app_settings)
     try:
+        try:
+            clients.qdrant = vectors.build_client(app_settings)
+        except Exception:
+            logger.exception("Qdrant client could not be opened")
+        try:
+            conn = postgres_registry.connect(app_settings)
+            try:
+                postgres_registry.apply_section_rbac_schema(conn)
+                conn.commit()
+            finally:
+                conn.close()
+        except Exception:
+            logger.exception("PostgreSQL is unreachable; MCP will fail closed")
         yield clients
     finally:
-        pass
+        close = getattr(clients.qdrant, "close", None)
+        if callable(close):
+            close()
 
 
 def build_server(settings: MCPSettings | None = None) -> MCPServer:
