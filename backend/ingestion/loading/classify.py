@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from pathlib import Path
 
 TOTGRESCA_TAG = "totgresca"
 JUNTA_ROLE = "junta"
@@ -122,7 +121,7 @@ def _is_totgresca_document(
     for segment in relative:
         if _is_totgresca_label(segment):
             return True
-    if filename and _is_totgresca_label(Path(filename).stem):
+    if filename and _is_totgresca_label(_filename_label(filename)):
         return True
     for heading in headings[:3]:
         if _is_totgresca_label(heading) and len(heading) <= 80:
@@ -140,13 +139,21 @@ def _is_totgresca_label(raw: str) -> bool:
     is rejected — that is a junta document, not the festival minutes.
     """
     folded = _fold(raw)
-    if "totgresc" not in folded:
+    if "totgres" not in folded:
         return False
     stripped = folded
     for word in _NOISE_WORDS:
         stripped = stripped.replace(_fold(word), "")
     stripped = re.sub(r"\d+", "", stripped)
     return stripped in {"totgresca", "totgresques", "totgresc"}
+
+
+def _filename_label(filename: str) -> str:
+    """Basename without treating dates like 2026/02/18 as folders."""
+    name = filename.replace("\\", "/").replace("/", "-")
+    if "." in name:
+        name = name.rsplit(".", 1)[0]
+    return name
 
 
 def _fold(raw: str) -> str:

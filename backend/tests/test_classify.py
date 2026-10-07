@@ -31,7 +31,15 @@ def test_nested_junta_minutes_stay_junta() -> None:
     assert not result.is_totgresca
 
 
-def test_totgresca_folder_anywhere_under_junta() -> None:
+def test_totgresques_folder_name_is_enough() -> None:
+    result = classify(
+        f"{ROOT}/JUNTA/ACTES/TOTGRESQUES",
+        filename="Copia de Acta Totgresca 2026-02-18.docx",
+        corpus_root=ROOT,
+    )
+    assert result.tag == TOTGRESCA_TAG
+    assert result.section == "junta"
+    assert result.is_totgresca
     result = classify(
         f"{ROOT}/Junta/Actes/Totgresca/2024",
         filename="acta.pdf",
