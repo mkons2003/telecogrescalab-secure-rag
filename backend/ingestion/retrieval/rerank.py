@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 RERANK_MODEL = "ms-marco-MiniLM-L-12-v2"
 RERANK_TOP_K = 10
-_ranker: Any = None
+_rankers: dict[str, Any] = {}
 
 
 class RerankError(RuntimeError):
@@ -28,6 +28,7 @@ def rerank(
     *,
     top_n: int = RERANK_TOP_K,
     score_fn: Any = None,
+    model: str | None = None,
 ) -> list[dict[str, Any]]:
     """Return up to `top_n` passages, highest cross-encoder score first.
 
@@ -43,7 +44,7 @@ def rerank(
         return []
 
     if score_fn is None:
-        scored = _score(query, passages)
+        scored = _score(query, passages, model or RERANK_MODEL)
     else:
         scored = []
         for passage in passages:
@@ -54,7 +55,7 @@ def rerank(
     return scored[:top_n]
 
 
-def _score(query: str, passages: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+def _score(query: str, passages: Sequence[dict[str, Any]], model: str) -> list[dict[str, Any]]:
     try:
         from flashrank import RerankRequest
     except ImportError as exc:
@@ -71,7 +72,7 @@ def _score(query: str, passages: Sequence[dict[str, Any]]) -> list[dict[str, Any
         ],
     )
     try:
-        ranked = _model().rerank(request)
+        ranked = _model(model).rerank(request)
     except Exception as exc:  # noqa: BLE001 - the library raises its own types
         raise RerankError(f"Local reranker failed: {exc}") from exc
 
@@ -85,11 +86,10 @@ def _score(query: str, passages: Sequence[dict[str, Any]]) -> list[dict[str, Any
     return ordered
 
 
-def _model() -> Any:
-    global _ranker
-    if _ranker is None:
+def _model(name: str) -> Any:
+    if name not in _rankers:
         from flashrank import Ranker
 
-        logger.info("Loading local reranker %s.", RERANK_MODEL)
-        _ranker = Ranker(model_name=RERANK_MODEL)
-    return _ranker
+        logger.info("Loading local reranker %s.", name)
+        _rankers[name] = Ranker(model_name=name)
+    return _rankers[name]

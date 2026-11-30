@@ -1,0 +1,21 @@
+flowchart TD
+    START(["Crida a una eina"]) --> T{"Hi ha token<br/>verificat?"}
+    T -- no --> T2{"Flag local<br/>stdio actiu?"}
+    T2 -- no --> D1["Denegat<br/>401 / no autenticat"]
+    T2 -- sí --> DEV["Token local-dev<br/>amb MCP_DEV_SUBJECT"]
+    T -- sí --> AUD{"Audiència =<br/>aquest servidor?"}
+    AUD -- no --> D0["Rebutjat a la verificació"]
+    AUD -- sí --> SC
+    DEV --> SC{"Scopes del token<br/>cobreixen l'eina?"}
+    SC -- "eina sense política" --> D2["KeyError<br/>no és pública per defecte"]
+    SC -- no --> D3["Denegat<br/>falta scope"]
+    SC -- sí --> U{"sub lligat a un<br/>usuari actiu?"}
+    U -- no --> D4["Denegat<br/>subjecte desconegut"]
+    U -- sí --> TG{"L'eina exposa<br/>contingut?"}
+    TG -- no --> OK1["Autoritzat<br/>list_accessible_tags, ingesta"]
+    TG -- sí --> E{"allowed_tags<br/>buit?"}
+    E -- sí --> D5["Denegat abans de Qdrant<br/>INV-1"]
+    E -- no --> OK2["Autoritzat<br/>filtre MatchAny(allowed_tags)"]
+
+    D1 & D3 & D4 & D5 --> LOG[("audit_logs<br/>response_status = denied")]
+    OK2 --> LOG2[("audit_logs<br/>success / filtered_empty")]

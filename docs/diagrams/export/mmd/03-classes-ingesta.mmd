@@ -1,0 +1,166 @@
+classDiagram
+    direction LR
+
+    class GDriveClient {
+        +resolve_folder_path(path) DriveFolder
+        +walk(folder) Iterator~DriveFile~
+        +download(drive_file) DownloadedFile
+    }
+    class DriveFolder {
+        +str id
+        +str name
+        +str path
+    }
+    class DriveFile {
+        +str id
+        +str name
+        +str mime_type
+        +str modified_time
+        +str md5_checksum
+        +tuple breadcrumbs
+        +folder_path() str
+        +source_uri() str
+        +is_google_native() bool
+    }
+    class DownloadedFile {
+        +DriveFile file
+        +bytes content
+        +str effective_mime_type
+        +str export_mime_type
+        +str sha256
+        +suggested_filename() str
+    }
+    class TextBlock {
+        +int order
+        +str text
+        +dict locator
+        +str heading
+        +char_count() int
+    }
+    class ExtractedDocument {
+        +tuple~TextBlock~ blocks
+        +str backend
+        +tuple warnings
+        +text() str
+    }
+    class IngestionRecord {
+        +dict source
+        +dict extraction
+        +tuple blocks
+        +as_dict() dict
+    }
+    class Artifact {
+        +dict source
+        +dict extraction
+        +tuple blocks
+        +Path raw_path
+        +external_id() str
+        +sha256() str
+        +filename() str
+    }
+    class TagPolicy {
+        +str default_tag
+        +tuple rules
+        +str override
+        +str corpus_root
+        +candidate_tags() frozenset
+        +resolve(folder_path, filename, headings) str
+    }
+    class Classification {
+        +str tag
+        +str section
+        +str reason
+        +bool is_totgresca
+    }
+    class Chunk {
+        +int index
+        +str text
+        +int token_count
+        +str heading
+        +tuple locators
+        +tuple block_orders
+    }
+    class Embedder {
+        <<Protocol>>
+        +str model
+        +embed(texts) list
+    }
+    class OpenAIEmbedder {
+        +embed(texts) list
+    }
+    class DeterministicEmbedder {
+        +embed(texts) list
+    }
+    class SparseVector {
+        +tuple~int~ indices
+        +tuple~float~ values
+    }
+    class LoadContext {
+        +RawObjectStore store
+        +Any vector_client
+        +str collection
+        +Embedder embedder
+        +TagPolicy policy
+        +int source_id
+        +bool force
+        +bool reclassify
+        +int upsert_batch_size
+    }
+    class LoadReport {
+        +int discovered
+        +int loaded
+        +int skipped
+        +int failed
+        +int chunks
+        +record(row)
+        +errors() list
+    }
+    class DocumentState {
+        +UUID document_id
+        +str file_hash_sha256
+        +str embedding_model
+        +datetime vectors_indexed_at
+        +str tag_name
+        +int chunk_count
+    }
+    class ChunkRow {
+        +UUID chunk_id
+        +int chunk_index
+        +str text
+        +int token_count
+        +tuple source_locators
+        +UUID qdrant_point_id
+        +int tag_id
+    }
+    class VectorPoint {
+        +str point_id
+        +list vector
+        +dict payload
+        +SparseVector sparse
+    }
+    class RawObjectStore {
+        +ensure_bucket()
+        +exists(key) bool
+        +put_if_absent(key, data)
+    }
+
+    GDriveClient ..> DriveFolder : resol
+    GDriveClient ..> DriveFile : descobreix
+    GDriveClient ..> DownloadedFile : baixa
+    DownloadedFile *-- DriveFile
+    ExtractedDocument *-- "1..*" TextBlock
+    IngestionRecord ..> DownloadedFile : es construeix de
+    IngestionRecord ..> ExtractedDocument : es construeix de
+    IngestionRecord ..> Artifact : s'escriu a disc com
+    TagPolicy ..> Classification : usa classify()
+    Artifact ..> Chunk : chunk_blocks()
+    OpenAIEmbedder ..|> Embedder
+    DeterministicEmbedder ..|> Embedder
+    LoadContext o-- RawObjectStore
+    LoadContext o-- Embedder
+    LoadContext o-- TagPolicy
+    LoadContext ..> LoadReport : omple
+    Chunk ..> ChunkRow : PostgreSQL
+    Chunk ..> VectorPoint : Qdrant
+    VectorPoint o-- SparseVector
+    DocumentState ..> LoadContext : decideix si es salta

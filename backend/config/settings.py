@@ -7,12 +7,16 @@ and belong to the authorization boundary rather than the data layer.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_REPO_ENV = Path(__file__).resolve().parents[2] / ".env"
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=_REPO_ENV if _REPO_ENV.is_file() else ".env",
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -62,10 +66,20 @@ class Settings(BaseSettings):
     chunk_max_tokens: int = 256
     chunk_overlap_tokens: int = 24
     # First stage returns this many fused candidates; the local reranker keeps
-    # retrieval_top_k of them for the generator. 50/10 so a list query
-    # (foodtrucks 2019) is not crowded out by a larger neighbouring workbook.
-    retrieval_candidates: int = 50
-    retrieval_top_k: int = 10
+    # retrieval_top_k of them for the generator. Wider net so multi-doc answers
+    # (actes + pressupostos) are not truncated before the cross-encoder.
+    retrieval_candidates: int = 80
+    retrieval_top_k: int = 12
+    # FlashRank cross-encoder. On the Catalan stage questions MiniLM ranked the
+    # right document higher than ms-marco-MultiBERT-L-12, and ran 2.5x faster.
+    # Kept local: query text never leaves Estornell for rerank.
+    rerank_model: str = "ms-marco-MiniLM-L-12-v2"
+    # Answer writer. `ollama` keeps prompts+chunks on-box; `openai` is fallback.
+    chat_provider: str = "ollama"
+    chat_model: str = "qwen2.5:7b-instruct"
+    ollama_base_url: str = "http://ollama:11434/v1"
+    # Lexicon expansion before hybrid search (local, no API).
+    retrieval_expand_query: bool = True
     # Points per Qdrant upsert. The HTTP body is capped at 32 MiB; a wide
     # spreadsheet must not go in a single request.
     qdrant_upsert_batch_size: int = 100
@@ -81,6 +95,10 @@ class Settings(BaseSettings):
     imap_port: int = 993
     imap_user: str = ""
     imap_password: str = ""
+    imap_mailbox: str = "INBOX"
+    # Section address book. Copy config/mail_addresses.example.json and edit it.
+    mail_address_book: str = "config/mail_addresses.json"
+    mail_max_attachment_bytes: int = 8 * 1024 * 1024
 
 
 def get_settings() -> Settings:

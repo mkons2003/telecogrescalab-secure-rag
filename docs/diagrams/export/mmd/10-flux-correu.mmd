@@ -1,0 +1,40 @@
+flowchart TB
+    classDef planned fill:#f3f3f3,stroke:#999,stroke-dasharray:5 5,color:#666
+
+    subgraph IN["Entrades"]
+        H["Històric<br/>Takeout .mbox"]:::planned
+        L["Bústies vives<br/>Gmail API, delegació de domini"]:::planned
+        CUR[("data_sources.sync_cursor<br/>historyId per bústia")]:::planned
+    end
+
+    subgraph PROC["Processament per missatge"]
+        P1{"Message-ID<br/>ja ingestat?"}:::planned
+        P1u["Unir etiquetes<br/>d'aquesta còpia"]:::planned
+        P2["Reconstruir fil<br/>In-Reply-To · References"]:::planned
+        P3["Separar text citat<br/>→ context de la resposta"]:::planned
+        P4["Treure signatura<br/>→ nom, correu, càrrec, dates"]:::planned
+        P5["Etiquetar<br/>taula d'adreces → seccions"]:::planned
+        P6["Redactar DNI"]:::planned
+        P7["Fragment amb prefix<br/>assumpte · remitent · data · adjunts"]:::planned
+    end
+
+    subgraph ATT["Adjunts"]
+        A1{"Mateix hash o mateix<br/>text que un document?"}:::planned
+        A2["Només enllaç correu ↔ document<br/>+ etiquetes del correu"]:::planned
+        A3["Document nou<br/>extractors de Drive"]:::planned
+        A4["Massa gran:<br/>només nom i mida"]:::planned
+    end
+
+    LOAD["Carregador idempotent<br/>MinIO → PostgreSQL → Qdrant"]
+    PEOPLE[("persones<br/>nom · càrrec · primer/últim cop")]:::planned
+
+    H -.-> P1
+    L -.-> P1
+    CUR -.-> L
+    P1 -. sí .-> P1u
+    P1 -. no .-> P2 -.-> P3 -.-> P4 -.-> P5 -.-> P6 -.-> P7 -.-> LOAD
+    P4 -.-> PEOPLE
+    P2 -.-> A1
+    A1 -. sí .-> A2 -.-> LOAD
+    A1 -. no .-> A3 -.-> LOAD
+    A1 -. "> límit" .-> A4

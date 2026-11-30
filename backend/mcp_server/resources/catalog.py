@@ -49,12 +49,18 @@ def register(mcp: MCPServer) -> None:
         )
 
     @mcp.resource(
-        "telecogresca://catalog/accessible-tags",
+        "telecogresca://catalog/accessible-tags/{who}",
         name="Accessible document tags",
         mime_type="application/json",
     )
-    async def accessible_tags(ctx: Context) -> str:
-        """List the document tags granted to the calling identity."""
+    async def accessible_tags(who: str, ctx: Context) -> str:
+        """List the document tags granted to the calling identity.
+
+        SDK v2 only injects `Context` on templated resource URIs. `{who}` is
+        a template slot (use `me`); grants always come from the bearer token,
+        never from the path.
+        """
+        del who
         call = await authorize_tool_call(
             ctx, "list_accessible_tags", require_tag_filter=False
         )

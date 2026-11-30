@@ -14,11 +14,14 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
+from mcp.server.auth.provider import TokenVerifier
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver import MCPServer
 from pydantic import AnyHttpUrl
 
 from config.settings import Settings, get_settings
+from mcp_server.auth.local_roles import LocalRoleTokenVerifier
+from mcp_server.auth.stage_tokens import StageTokenVerifier
 from mcp_server.auth.token_verifier import IntrospectionTokenVerifier
 from mcp_server.config import MCPSettings, mcp_settings
 from mcp_server.rbac import scopes as scope_registry
@@ -76,12 +79,35 @@ def build_server(settings: MCPSettings | None = None) -> MCPServer:
     """Construct the MCP server with auth, tools, and resources registered."""
     settings = settings or mcp_settings()
 
-    verifier = IntrospectionTokenVerifier(
+    verifier: TokenVerifier = IntrospectionTokenVerifier(
         introspection_endpoint=settings.oauth_introspection_endpoint,
         resource_url=settings.resource_server_url,
         client_id=settings.oauth_client_id,
         client_secret=settings.oauth_client_secret,
     )
+    if settings.allow_stage_tokens:
+        import os
+
+        secret = os.environ.get("STAGE_TOKEN_SECRET", "").strip()
+        if not secret:
+            raise RuntimeError(
+                "MCP_ALLOW_STAGE_TOKENS is set but STAGE_TOKEN_SECRET is empty."
+            )
+        logger.warning(
+            "Stage tokens are enabled. Only bearers signed by the stage web are "
+            "accepted on this path."
+        )
+        verifier = StageTokenVerifier(
+            verifier, secret=secret, resource_url=settings.resource_server_url
+        )
+    if settings.allow_local_role_tokens:
+        logger.warning(
+            "MCP_ALLOW_LOCAL_ROLE_TOKENS is enabled: Bearer role:<section> is "
+            "accepted without Keycloak. Never use this outside local development."
+        )
+        verifier = LocalRoleTokenVerifier(
+            verifier, resource_url=settings.resource_server_url
+        )
 
     mcp = MCPServer(
         settings.server_name,
@@ -115,6 +141,11 @@ def main() -> None:
         logger.warning(
             "MCP_ALLOW_UNAUTHENTICATED_STDIO is enabled: RBAC enforcement is "
             "bypassed. Never use this outside local development."
+        )
+    if settings.allow_local_role_tokens:
+        logger.warning(
+            "Local role bearers are enabled (MCP_ALLOW_LOCAL_ROLE_TOKENS). "
+            "Send Authorization: Bearer role:<section>."
         )
 
     server = build_server(settings)

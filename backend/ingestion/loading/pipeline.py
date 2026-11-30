@@ -296,6 +296,7 @@ def payload_for(
     row: ChunkRow,
     document_id: Any,
     tag: str,
+    tags: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Build the Qdrant payload: identifiers, the tag, and nothing readable.
 
@@ -305,11 +306,13 @@ def payload_for(
     duplicating it here would buy nothing and widen what a Qdrant compromise
     exposes. See `ingestion/loading/qdrant_index.py`.
     """
+    names = [name for name in (tags or (tag,)) if name]
+    stored: str | list[str] = names if len(names) > 1 else (names[0] if names else tag)
     return {
         "chunk_id": str(row.chunk_id),
         "document_id": str(document_id),
         "chunk_index": chunk.index,
-        "tag": tag,
+        "tag": stored,
         "source_type": artifact.source_type,
     }
 

@@ -1,0 +1,40 @@
+flowchart LR
+    classDef planned fill:#f3f3f3,stroke:#999,stroke-dasharray:5 5,color:#666
+    classDef tag fill:#e6f4ea,stroke:#188038
+
+    subgraph ORIGEN["Com s'etiqueta"]
+        F1["Carpeta de primer nivell<br/>Catering/… → catering"]
+        F2["Actes de Totgresca<br/>camí, nom o títol"]
+        F3["No es pot col·locar"]
+        M1["Correu: secció remitent<br/>+ seccions destinatàries"]:::planned
+        M2["Correu a totgresca@"]:::planned
+        M3["Correu només a junta@"]:::planned
+        M4["Adjunt ja a Drive<br/>unió d'etiquetes"]:::planned
+    end
+
+    subgraph TAGS["Etiquetes"]
+        TS["catering, finances,<br/>marqueting, …"]:::tag
+        TT["totgresca"]:::tag
+        TJ["junta"]:::tag
+        TR["restricted"]:::tag
+    end
+
+    subgraph ROLS["Rols"]
+        RS["Rol de secció<br/>la seva etiqueta + totgresca"]
+        RJ["junta<br/>sees_all: totes les etiquetes"]
+    end
+
+    F1 --> TS
+    F2 --> TT
+    F3 --> TR
+    M1 -.-> TS
+    M2 -.-> TT
+    M3 -.-> TJ
+    M4 -.-> TS
+
+    TS -- "només la pròpia" --> RS
+    TT --> RS
+    TS --> RJ
+    TT --> RJ
+    TJ --> RJ
+    TR --> RJ

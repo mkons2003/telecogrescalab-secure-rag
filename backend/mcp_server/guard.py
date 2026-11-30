@@ -52,10 +52,13 @@ async def authorize_tool_call(
         if require_tag_filter:
             policy.assert_pre_filter(principal, tool_name)
     except AuthorizationError:
+        claims = getattr(token, "claims", None) or {}
+        tester = claims.get("tester") if isinstance(claims, dict) else None
         stub = Principal(
             subject=getattr(token, "subject", None) or token.client_id,
             client_id=token.client_id,
             scopes=frozenset(token.scopes),
+            tester_email=str(tester).strip().casefold() if tester else None,
         )
         if pool is not None:
             await audit.write(

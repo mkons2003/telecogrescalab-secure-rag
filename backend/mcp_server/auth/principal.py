@@ -29,6 +29,7 @@ async def resolve_principal(token: AccessToken, pool: object | None) -> Principa
         subject=subject,
         client_id=token.client_id,
         scopes=frozenset(token.scopes),
+        tester_email=_tester(token),
     )
     if pool is None:
         return base
@@ -48,7 +49,16 @@ async def resolve_principal(token: AccessToken, pool: object | None) -> Principa
         role_name=role_name,
         allowed_tags=tuple(allowed_tags),
         sees_all=sees_all,
+        tester_email=base.tester_email,
     )
+
+
+def _tester(token: AccessToken) -> str | None:
+    claims = getattr(token, "claims", None) or {}
+    if not isinstance(claims, dict):
+        return None
+    email = str(claims.get("tester") or "").strip().casefold()
+    return email or None
 
 
 async def _lookup_user_grants(

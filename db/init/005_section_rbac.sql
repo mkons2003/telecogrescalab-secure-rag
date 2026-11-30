@@ -120,7 +120,7 @@ SELECT
     MIN(m.role_id) AS role_id,
     CASE
         WHEN BOOL_OR(m.sees_all) THEN 'junta'
-        ELSE STRING_AGG(m.role_name, '+' ORDER BY m.role_name)
+        ELSE STRING_AGG(DISTINCT m.role_name, '+' ORDER BY m.role_name)
     END AS role_name,
     CASE
         WHEN BOOL_OR(m.sees_all) THEN

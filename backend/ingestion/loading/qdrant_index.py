@@ -362,3 +362,37 @@ def delete_document_points(client, name: str, document_id: str) -> None:
         raise VectorStoreError(
             f"Cannot delete points of {document_id} in {name!r}: {exc}"
         ) from exc
+
+
+def set_document_tags(client, name: str, document_id: str, tags: Sequence[str]) -> None:
+    """Rewrite the RBAC payload of a document without re-embedding it.
+
+    One tag stays a string, so points written by the Drive loader keep their
+    shape. Several tags become a list; `MatchAny` matches either shape.
+    """
+    from qdrant_client import models
+
+    names = [tag for tag in tags if tag]
+    if not names:
+        raise VectorStoreError(f"Refusing to clear the tag payload of {document_id}.")
+    stored: str | list[str] = names if len(names) > 1 else names[0]
+    try:
+        client.set_payload(
+            collection_name=name,
+            payload={"tag": stored},
+            points=models.FilterSelector(
+                filter=models.Filter(
+                    must=[
+                        models.FieldCondition(
+                            key="document_id",
+                            match=models.MatchValue(value=document_id),
+                        )
+                    ]
+                )
+            ),
+            wait=True,
+        )
+    except Exception as exc:
+        raise VectorStoreError(
+            f"Cannot update tags of {document_id} in {name!r}: {exc}"
+        ) from exc

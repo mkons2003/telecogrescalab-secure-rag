@@ -1,7 +1,7 @@
 # Two-stage hybrid retrieval
 
 > **Scope:** How a query becomes the chunks `gpt-4o-mini` is allowed to see.
-> **Status:** Implemented in the loader and in `backend/scripts/test_search.py`. The MCP tool still does not call this path, so the script is an operator check, not an authorized answer.
+> **Status:** Implemented in the loader, in MCP `ask_knowledge_base` / `search_knowledge_base` (via `knowledge.search_authorized`), and in the operator script `backend/scripts/test_search.py`. Authorized questions go through MCP (`backend/scripts/ask.py`); the operator script does not apply RBAC.
 
 ## 1. Why a single dense stage was not enough
 

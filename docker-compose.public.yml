@@ -1,0 +1,43 @@
+# Public stage. Data stores and MCP stay on the private network.
+#   docker compose -f docker-compose.yml -f docker-compose.public.yml --profile stage up -d --build
+# Point STAGE_PUBLIC_URL and the Caddy site at the domain, and set
+# MCP_RESOURCE_SERVER_URL=http://mcp-server:8080/mcp so stage tokens match.
+
+services:
+  postgres:
+    ports: !reset []
+  qdrant:
+    ports: !reset []
+  minio:
+    ports: !reset []
+  mcp-server:
+    ports: !reset []
+    environment:
+      MCP_ALLOW_STAGE_TOKENS: "true"
+      MCP_ALLOW_LOCAL_ROLE_TOKENS: "false"
+      MCP_RESOURCE_SERVER_URL: http://mcp-server:8080/mcp
+  stage:
+    ports: !reset []
+    environment:
+      STAGE_MCP_URL: http://mcp-server:8080/mcp
+      STAGE_SPAWN_MCP: "false"
+  caddy:
+    image: caddy:2
+    container_name: telecogrescalab-caddy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      STAGE_DOMAIN: ${STAGE_DOMAIN:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - stage
+    networks:
+      - backend
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -17,6 +17,7 @@ The loader never assigns `public` / `internal` here. Those names remain in
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 
 TOTGRESCA_TAG = "totgresca"
@@ -29,7 +30,11 @@ RESTRICTIVE_DEFAULT = "restricted"
 DEFAULT_CORPUS_ROOT = "TFG/TELECOGRESCA-RAG"
 
 _TAG_MAX = 64
-_NON_ALNUM = re.compile(r"[^0-9a-zàáèéíïòóúüçñ]+", re.IGNORECASE)
+# Drive folder names that fold to something longer than the web/group slug.
+_SECTION_ALIASES = {
+    "installacio": "instalacio",  # INSTAL·LACIÓ keeps both L after the middot drops
+    "seguretatilogistica": "seguretat",
+}
 _NOISE_WORDS = (
     "acta",
     "actes",
@@ -157,12 +162,14 @@ def _filename_label(filename: str) -> str:
 
 
 def _fold(raw: str) -> str:
-    return _NON_ALNUM.sub("", raw.casefold())
+    """Lowercase letters and digits only. Matches Google-group matching."""
+    text = unicodedata.normalize("NFKD", raw.casefold())
+    text = "".join(char for char in text if not unicodedata.combining(char))
+    return "".join(char for char in text if char.isalnum())
 
 
 def _slug(raw: str) -> str:
-    slug = raw.strip().casefold()
-    slug = re.sub(r"\s+", "-", slug)
-    slug = re.sub(r"[^0-9a-zàáèéíïòóúüçñ_-]", "", slug)
-    slug = slug.strip("-_") or RESTRICTIVE_DEFAULT
+    """Section tag = folded Drive folder name (e.g. IDENTITAT I GÈNERE → identitatigenere)."""
+    slug = _fold(raw) or RESTRICTIVE_DEFAULT
+    slug = _SECTION_ALIASES.get(slug, slug)
     return slug[:_TAG_MAX]

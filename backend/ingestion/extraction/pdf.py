@@ -20,7 +20,18 @@ def extract(content: bytes) -> ExtractedDocument:
     blocks: list[TextBlock] = []
     warnings: list[str] = []
 
-    with pdfplumber.open(io.BytesIO(content)) as pdf:
+    try:
+        pdf = pdfplumber.open(io.BytesIO(content))
+    except Exception as exc:
+        # Corrupt or non-PDF bytes labeled as application/pdf.
+        logger.warning("Cannot open PDF: %s", exc)
+        return ExtractedDocument(
+            blocks=(),
+            backend="pdfplumber",
+            warnings=(f"unreadable PDF: {exc}",),
+        )
+
+    with pdf:
         for page_number, page in enumerate(pdf.pages, start=1):
             try:
                 text = page.extract_text() or ""

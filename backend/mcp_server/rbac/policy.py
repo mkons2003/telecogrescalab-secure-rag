@@ -41,6 +41,7 @@ class Principal:
     role_name: str | None = None
     allowed_tags: tuple[str, ...] = field(default=())
     sees_all: bool = False
+    tester_email: str | None = None
 
     def has_scopes(self, required: tuple[str, ...]) -> bool:
         return self.scopes.issuperset(required)

@@ -38,7 +38,9 @@ class TagPolicy:
     default_tag: str = RESTRICTIVE_DEFAULT
     rules: tuple[tuple[str, str], ...] = ()
     override: str | None = None
-    corpus_root: str = ""
+    # None disables section classification. "" means the path already starts at
+    # the section (Shared Drive name). A non-empty value is stripped as prefix.
+    corpus_root: str | None = None
 
     @property
     def candidate_tags(self) -> frozenset[str]:
@@ -74,16 +76,16 @@ class TagPolicy:
             if folder in segments:
                 return tag
 
-        if self.corpus_root:
-            return classify(
-                folder_path,
-                filename=filename,
-                headings=headings,
-                corpus_root=self.corpus_root,
-                default_tag=self.default_tag,
-            ).tag
+        if self.corpus_root is None:
+            return self.default_tag
 
-        return self.default_tag
+        return classify(
+            folder_path,
+            filename=filename,
+            headings=headings,
+            corpus_root=self.corpus_root,
+            default_tag=self.default_tag,
+        ).tag
 
 
 def parse_tag_rules(raw: str) -> tuple[tuple[str, str], ...]:
@@ -112,11 +114,16 @@ def build_policy(
     default_tag: str,
     rules: str = "",
     override: str | None = None,
-    corpus_root: str = "",
+    corpus_root: str | None = None,
 ) -> TagPolicy:
+    root: str | None
+    if corpus_root is None:
+        root = None
+    else:
+        root = corpus_root.strip()
     return TagPolicy(
         default_tag=(default_tag or RESTRICTIVE_DEFAULT).strip(),
         rules=parse_tag_rules(rules),
         override=(override or None),
-        corpus_root=(corpus_root or "").strip(),
+        corpus_root=root,
     )

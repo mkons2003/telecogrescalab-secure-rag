@@ -21,7 +21,7 @@ from ingestion.loading.classify import JUNTA_ROLE, RESTRICTIVE_DEFAULT, TOTGRESC
 
 logger = logging.getLogger(__name__)
 
-_SAFE_NAME = re.compile(r"^[0-9a-zàáèéíïòóúüçñ_-]{1,64}$")
+_SAFE_NAME = re.compile(r"^[0-9a-z]{1,64}$")
 
 MEMBER_SCOPES = ("rag:search", "rag:read_document")
 JUNTA_SCOPES = ("rag:search", "rag:read_document", "rag:list_sources")

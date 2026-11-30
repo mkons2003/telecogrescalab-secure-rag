@@ -20,6 +20,30 @@ def test_section_folder_becomes_the_tag() -> None:
     assert not result.is_totgresca
 
 
+def test_section_tag_is_folded_like_google_groups() -> None:
+    result = classify(
+        f"{ROOT}/IDENTITAT I GÈNERE/2024",
+        filename="acta.pdf",
+        corpus_root=ROOT,
+    )
+    assert result.tag == "identitatigenere"
+    assert result.section == "identitatigenere"
+    result = classify(
+        f"{ROOT}/ENGRESCA'T/2025",
+        filename="acta.pdf",
+        corpus_root=ROOT,
+    )
+    assert result.tag == "engrescat"
+    result = classify(
+        f"{ROOT}/FINANÇAMENT/2024",
+        filename="pressupost.xlsx",
+        corpus_root=ROOT,
+    )
+    assert result.tag == "financament"
+    assert classify(f"{ROOT}/INSTAL·LACIÓ/2024", corpus_root=ROOT).tag == "instalacio"
+    assert classify(f"{ROOT}/SEGURETAT I LOGISTICA/2024", corpus_root=ROOT).tag == "seguretat"
+
+
 def test_nested_junta_minutes_stay_junta() -> None:
     result = classify(
         f"{ROOT}/Junta/Actes/2025-03",

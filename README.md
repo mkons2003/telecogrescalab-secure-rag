@@ -2,7 +2,7 @@
 
 Bachelor's thesis (TFG) project — FIB, UPC Barcelona. A **security-by-design RAG assistant** for Telecogresca association documents (meeting minutes and mailing lists), with RBAC-aware retrieval.
 
-This repository covers infrastructure, schema, the MCP authorization boundary, and the Google Drive ingestion path end to end (discovery → extraction → chunking → embedding → MinIO / PostgreSQL / Qdrant). Retrieval over MCP is not wired up yet.
+This repository covers infrastructure, schema, the MCP authorization boundary, Google Drive ingestion (discovery → extraction → chunking → embedding → MinIO / PostgreSQL / Qdrant), RBAC-filtered retrieval over MCP, and a stage web UI (`backend/stage`) for association members to try the corpus with Google login.
 
 ## Architecture
 
@@ -127,7 +127,17 @@ external_id)`, and deterministic point ids mean a second run writes nothing new.
 It needs `db/init/004_loader_schema.sql` applied. See
 [`docs/loading_into_the_stack.md`](docs/loading_into_the_stack.md).
 
-The MCP server needs an OAuth 2.1 authorization server (any OIDC provider) before it can serve traffic; point `MCP_OAUTH_*` at it. Loaded documents are readable by nobody until an administrator grants a role a tag in `role_permissions`.
+The MCP server is an OAuth 2.1 resource server (`MCP_OAUTH_*`). Until Keycloak is
+running, local questions go through `backend/scripts/ask.py`, which starts the
+MCP process with `MCP_ALLOW_LOCAL_ROLE_TOKENS` and sends `Bearer role:<section>`
+(`role:junta`, `role:catering`, …). Document grants still come from PostgreSQL;
+`test_search.py` is an operator check and does not apply RBAC.
+
+```powershell
+.\.venv\Scripts\python.exe backend\scripts\ask.py --list-roles
+.\.venv\Scripts\python.exe backend\scripts\ask.py --role catering
+.\.venv\Scripts\python.exe backend\scripts\ask.py --role junta "Què es va acordar a totgresca?"
+```
 
 ## Security invariants (design)
 
