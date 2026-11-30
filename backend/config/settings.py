@@ -7,12 +7,16 @@ and belong to the authorization boundary rather than the data layer.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_REPO_ENV = Path(__file__).resolve().parents[2] / ".env"
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=_REPO_ENV if _REPO_ENV.is_file() else ".env",
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -45,7 +49,7 @@ class Settings(BaseSettings):
     google_oauth_token_json: str = ""
     google_service_account_json: str = ""
     gdrive_account_email: str = ""
-    gdrive_folder_path: str = "documents/marti"
+    gdrive_folder_path: str = "TFG/TELECOGRESCA-RAG"
     gdrive_folder_id: str = ""
     gdrive_shared_drive_id: str = ""
 
@@ -57,8 +61,28 @@ class Settings(BaseSettings):
     # 0 keeps the model's native width; text-embedding-3-* can be shortened.
     embedding_dimensions: int = 0
     embedding_batch_size: int = 64
-    chunk_max_tokens: int = 512
-    chunk_overlap_tokens: int = 64
+    # ~200 words. Short enough that an exact name is not diluted in a page,
+    # with a small overlap so a cut sentence survives into the next chunk.
+    chunk_max_tokens: int = 256
+    chunk_overlap_tokens: int = 24
+    # First stage returns this many fused candidates; the local reranker keeps
+    # retrieval_top_k of them for the generator. Wider net so multi-doc answers
+    # (actes + pressupostos) are not truncated before the cross-encoder.
+    retrieval_candidates: int = 80
+    retrieval_top_k: int = 12
+    # FlashRank cross-encoder. On the Catalan stage questions MiniLM ranked the
+    # right document higher than ms-marco-MultiBERT-L-12, and ran 2.5x faster.
+    # Kept local: query text never leaves Estornell for rerank.
+    rerank_model: str = "ms-marco-MiniLM-L-12-v2"
+    # Answer writer. `ollama` keeps prompts+chunks on-box; `openai` is fallback.
+    chat_provider: str = "ollama"
+    chat_model: str = "qwen2.5:7b-instruct"
+    ollama_base_url: str = "http://ollama:11434/v1"
+    # Lexicon expansion before hybrid search (local, no API).
+    retrieval_expand_query: bool = True
+    # Points per Qdrant upsert. The HTTP body is capped at 32 MiB; a wide
+    # spreadsheet must not go in a single request.
+    qdrant_upsert_batch_size: int = 100
 
     # Tag assigned when no folder rule matches. Must stay the most restrictive
     # tag available: an unclassified document should be readable by nobody
@@ -71,6 +95,10 @@ class Settings(BaseSettings):
     imap_port: int = 993
     imap_user: str = ""
     imap_password: str = ""
+    imap_mailbox: str = "INBOX"
+    # Section address book. Copy config/mail_addresses.example.json and edit it.
+    mail_address_book: str = "config/mail_addresses.json"
+    mail_max_attachment_bytes: int = 8 * 1024 * 1024
 
 
 def get_settings() -> Settings:

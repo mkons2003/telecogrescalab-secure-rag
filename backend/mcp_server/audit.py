@@ -27,7 +27,11 @@ class ToolCallAudit:
     user_id: int | None
     response_status: str
     query_text: str | None = None
+    response_text: str | None = None
     chunks_returned: tuple[str, ...] = ()
+    conversation_id: str | None = None
+    conversation_turn: int | None = None
+    tester_email: str | None = None
     pii_entities_masked: dict[str, int] | None = None
     # default_factory, not a plain default: a bare `datetime.now(UTC)` here is
     # evaluated once at import, which would stamp every audit record in the
@@ -42,7 +46,10 @@ def build_record(
     request_id: str,
     response_status: str,
     query_text: str | None = None,
+    response_text: str | None = None,
     chunks_returned: tuple[str, ...] = (),
+    conversation_id: str | None = None,
+    conversation_turn: int | None = None,
 ) -> ToolCallAudit:
     return ToolCallAudit(
         action="mcp_tool_call",
@@ -54,17 +61,54 @@ def build_record(
         user_id=principal.user_id,
         response_status=response_status,
         query_text=query_text,
+        response_text=response_text,
         chunks_returned=chunks_returned,
+        conversation_id=conversation_id,
+        conversation_turn=conversation_turn,
+        tester_email=principal.tester_email,
     )
 
 
-async def write(record: ToolCallAudit, pool: object | None) -> None:
-    """Persist an audit record.
+async def write(record: ToolCallAudit, pool: object | None) -> int:
+    """Persist an audit record. Refuses to drop it on the floor."""
+    if pool is None:
+        raise RuntimeError(
+            "Cannot write an audit row: PostgreSQL is not configured. "
+            "A tool that reached data access must not run unaudited."
+        )
 
-    Implemented in Phase 2 with the PostgreSQL client. Until then this raises
-    rather than silently dropping records, so no tool can ship believing it is
-    audited when it is not.
-    """
-    raise NotImplementedError(
-        "Audit persistence is implemented in Phase 2 (backend/db/postgres.py)."
-    )
+    import asyncio
+
+    from ingestion.loading import postgres_registry
+
+    def _persist() -> int:
+        owns_connection = False
+        conn = pool
+        if not hasattr(pool, "cursor"):
+            conn = postgres_registry.connect(pool)
+            owns_connection = True
+        try:
+            log_id = postgres_registry.insert_audit(
+                conn,
+                user_id=record.user_id,
+                action=record.action,
+                response_status=record.response_status,
+                query_text=record.query_text,
+                response_text=record.response_text,
+                chunks_returned=record.chunks_returned,
+                mcp_tool_name=record.mcp_tool_name,
+                mcp_client_id=record.mcp_client_id,
+                mcp_request_id=record.mcp_request_id,
+                granted_scopes=record.granted_scopes,
+                allowed_tags=record.allowed_tags,
+                conversation_id=record.conversation_id,
+                conversation_turn=record.conversation_turn,
+                tester_email=record.tester_email,
+            )
+            conn.commit()
+            return log_id
+        finally:
+            if owns_connection:
+                conn.close()
+
+    return await asyncio.to_thread(_persist)

@@ -1,0 +1,39 @@
+flowchart LR
+    classDef planned fill:#f3f3f3,stroke:#999,stroke-dasharray:5 5,color:#666
+    classDef internal fill:#e8f0fe,stroke:#3367d6
+
+    T(["Membre de l'associació"])
+
+    subgraph VPS["Servidor de stage · UE"]
+        CAD["Caddy<br/>únic port públic · HTTPS"]:::planned
+        subgraph NET["Xarxa interna Docker · sense ports publicats"]
+            WEB["Web de proves<br/>login Google · selector de rol"]:::planned
+            MCP["Servidor MCP<br/>només tokens signats per la web"]:::internal
+            PG[("PostgreSQL<br/>auditoria + valoracions")]:::internal
+            QD[("Qdrant")]:::internal
+            MN[("MinIO")]:::internal
+        end
+    end
+
+    G["Google<br/>domini telecogresca.com"]
+    CORP["Corpus de stage<br/>carpeta Drive triada<br/>+ correus antics"]:::planned
+
+    T -- "HTTPS" --> CAD --> WEB
+    WEB -- "verificar identitat i domini" --> G
+    WEB -- "token signat<br/>tester · rol · caducitat" --> MCP
+    MCP --> PG
+    MCP --> QD
+    CORP -. "càrrega" .-> PG
+    CORP -.-> QD
+    CORP -.-> MN
+
+    WEB -- "valoració" --> MCP
+
+    subgraph VAL["Valoració de cada resposta"]
+        V1["Correcta"]
+        V2["Incorrecta · error greu"]
+        V3["Incompleta · error lleu"]
+        V4["No ho sabia · no penalitza"]
+        V5["He vist info que el rol no hauria de veure<br/>error de seguretat"]
+    end
+    WEB --- VAL

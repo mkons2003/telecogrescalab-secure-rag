@@ -1,0 +1,40 @@
+sequenceDiagram
+    autonumber
+    actor U as Usuari
+    participant C as Client MCP<br/>(ask.py / web)
+    participant S as Servidor MCP
+    participant V as TokenVerifier
+    participant G as guard
+    participant PG as PostgreSQL
+    participant QD as Qdrant
+    participant FR as FlashRank
+    participant AI as OpenAI
+
+    U->>C: pregunta + rol
+    C->>S: tools/call ask_knowledge_base<br/>Authorization: Bearer ...
+    S->>V: verify_token
+    V-->>S: AccessToken (sub, scopes, audiència)
+    S->>G: authorize_tool_call
+    G->>G: scopes del token ⊇ scopes de l'eina?
+    G->>PG: v_user_allowed_tags WHERE oauth_subject = sub
+    PG-->>G: rol, allowed_tags, sees_all
+    alt sense token, sense scope, sense usuari o sense etiquetes
+        G->>PG: audit_logs (denied)
+        G-->>C: AuthorizationError llegible
+    else autoritzat
+        G-->>S: AuthorizedCall(Principal)
+        S->>AI: embedding de la pregunta
+        S->>QD: dense + BM25, RRF top 50<br/>filtre tag MatchAny(allowed_tags)
+        QD-->>S: ids de chunk (sense text)
+        S->>PG: authorized_chunks(ids, allowed_tags)
+        PG-->>S: text només dels chunks permesos
+        opt seguiment del fil
+            S->>PG: chunks del torn anterior, revalidats
+        end
+        S->>FR: rerank 50 → 10
+        S->>AI: gpt-4o-mini amb els 10 fragments
+        AI-->>S: resposta amb cites
+        S->>PG: audit_logs (pregunta, resposta, chunks, etiquetes)
+        S-->>C: resposta + fonts + conversation_id
+        C-->>U: resposta i fitxers citats
+    end

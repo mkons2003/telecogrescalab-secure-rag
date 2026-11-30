@@ -29,8 +29,10 @@ BASELINE_SCOPES: Final[tuple[str, ...]] = (RAG_SEARCH,)
 # Tool name -> scopes the caller must hold to invoke it.
 TOOL_SCOPES: Final[dict[str, tuple[str, ...]]] = {
     "search_knowledge_base": (RAG_SEARCH,),
+    "ask_knowledge_base": (RAG_SEARCH, RAG_READ_DOCUMENT),
     "get_document_metadata": (RAG_READ_DOCUMENT,),
     "get_document_chunk": (RAG_READ_DOCUMENT,),
+    "get_document_text": (RAG_READ_DOCUMENT,),
     "list_accessible_tags": (RAG_SEARCH,),
     "list_data_sources": (RAG_LIST_SOURCES,),
     "get_ingestion_status": (RAG_LIST_SOURCES, RAG_ADMIN),

@@ -447,3 +447,115 @@ def test_job_counters_are_recorded(conn, tmp_path, write_artifacts, context) -> 
     assert status == "completed"
     assert (discovered, ingested) == (1, 1)
     assert completed_at is not None
+
+
+def test_section_roles_see_own_tag_and_totgresca_but_not_junta(conn) -> None:
+    from ingestion.loading.rbac_seed import ensure_section_rbac
+
+    ensure_section_rbac(conn, {"propaganda", "catering", "junta", "totgresca"})
+    conn.commit()
+
+    propaganda = postgres_registry.lookup_user_grants(conn, "role:propaganda")
+    catering = postgres_registry.lookup_user_grants(conn, "role:catering")
+    junta = postgres_registry.lookup_user_grants(conn, "role:junta")
+
+    assert propaganda is not None
+    assert set(propaganda[2]) == {"propaganda", "totgresca"}
+    assert not propaganda[3]
+
+    assert catering is not None
+    assert set(catering[2]) == {"catering", "totgresca"}
+    assert "junta" not in catering[2]
+
+    assert junta is not None
+    assert junta[3] is True
+    assert "junta" in junta[2]
+    assert "restricted" in junta[2]
+    assert "propaganda" in junta[2]
+    assert "totgresca" in junta[2]
+
+
+def test_chunk_read_rechecks_the_tag(conn) -> None:
+    from ingestion.loading.rbac_seed import ensure_section_rbac
+
+    ensure_section_rbac(conn, {"propaganda"})
+    conn.commit()
+
+    with conn.cursor() as cur:
+        cur.execute("SELECT tag_id FROM document_tags WHERE tag_name = 'junta'")
+        junta_tag = cur.fetchone()
+        cur.execute("SELECT tag_id FROM document_tags WHERE tag_name = 'totgresca'")
+        tot_tag = cur.fetchone()[0]
+        if junta_tag is None:
+            cur.execute("INSERT INTO document_tags (tag_name) VALUES ('junta') RETURNING tag_id")
+            junta_id = cur.fetchone()[0]
+        else:
+            junta_id = junta_tag[0]
+        cur.execute(
+            """
+            INSERT INTO documents (
+                filename, mime_type, source_uri, tag_id, file_hash_sha256
+            ) VALUES
+                ('secret.pdf', 'application/pdf', 'drive://j', %s, 'a' || repeat('0', 63)),
+                ('totgresca.pdf', 'application/pdf', 'drive://t', %s, 'b' || repeat('0', 63))
+            RETURNING document_id
+            """,
+            (junta_id, tot_tag),
+        )
+        junta_doc, tot_doc = (row[0] for row in cur.fetchall())
+        cur.execute(
+            """
+            INSERT INTO document_chunks (
+                document_id, chunk_index, chunk_text, char_count,
+                qdrant_point_id, embedding_model, tag_id
+            ) VALUES
+                (%s, 0, 'secret junta minutes', 20, gen_random_uuid(), 'test', %s),
+                (%s, 0, 'totgresca minutes', 17, gen_random_uuid(), 'test', %s)
+            RETURNING chunk_id
+            """,
+            (junta_doc, junta_id, tot_doc, tot_tag),
+        )
+        junta_chunk, tot_chunk = (str(row[0]) for row in cur.fetchall())
+    conn.commit()
+
+    grants = postgres_registry.lookup_user_grants(conn, "role:propaganda")
+    assert grants is not None
+    allowed = grants[2]
+    secret = postgres_registry.authorized_chunk(conn, junta_chunk, allowed)
+    festival = postgres_registry.authorized_chunk(conn, tot_chunk, allowed)
+    assert secret is None
+    assert festival is not None
+    assert festival["tag_name"] == "totgresca"
+
+
+def test_audit_row_stores_question_and_answer(conn) -> None:
+    from ingestion.loading.rbac_seed import ensure_section_rbac
+
+    ensure_section_rbac(conn, {"propaganda"})
+    conn.commit()
+    grants = postgres_registry.lookup_user_grants(conn, "role:propaganda")
+    assert grants is not None
+    postgres_registry.insert_audit(
+        conn,
+        user_id=grants[0],
+        action="mcp_tool_call",
+        response_status="success",
+        query_text="Quantes barres de Damm hi havia?",
+        response_text="Segons el full, Disposem 160.",
+        chunks_returned=(),
+        mcp_tool_name="ask_knowledge_base",
+        mcp_client_id="test-host",
+        mcp_request_id="req-1",
+        granted_scopes=("rag:search",),
+        allowed_tags=grants[2],
+    )
+    conn.commit()
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT query_text, response_text, mcp_tool_name FROM audit_logs "
+            "ORDER BY log_id DESC LIMIT 1"
+        )
+        query, answer, tool = cur.fetchone()
+    assert query.startswith("Quantes barres")
+    assert "160" in answer
+    assert tool == "ask_knowledge_base"

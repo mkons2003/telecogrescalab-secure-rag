@@ -11,20 +11,20 @@ Three inputs, in order of precedence:
 1. An explicit tag for the whole run (`--tag`), for when the operator knows the
    classification of the batch they are loading.
 2. Folder rules (`INGEST_TAG_RULES`), matching a Drive folder name to a tag.
-   `ingestion/records.py` names `folder_path` as the tag inference input, and
-   folders are how the association already separates its material.
-3. The default tag (`INGEST_DEFAULT_TAG`), which must stay restrictive.
+3. Section classification from the corpus root (first folder = section tag;
+   totgresca minutes get `totgresca` even under Junta).
+4. The default tag (`INGEST_DEFAULT_TAG`), which must stay restrictive.
 
-The resolved name must already exist in `document_tags`; the loader never
-creates one. A typo would otherwise invent a classification that no role has
-been granted and no administrator knows to review.
+Explicit `--tag` / `INGEST_TAG_RULES` names must already exist in
+`document_tags`. Section tags discovered from Drive folders are created by
+`rbac_seed.ensure_section_rbac` before the load writes anything.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-RESTRICTIVE_DEFAULT = "restricted"
+from ingestion.loading.classify import RESTRICTIVE_DEFAULT, classify
 
 
 class TagRuleError(ValueError):
@@ -38,6 +38,9 @@ class TagPolicy:
     default_tag: str = RESTRICTIVE_DEFAULT
     rules: tuple[tuple[str, str], ...] = ()
     override: str | None = None
+    # None disables section classification. "" means the path already starts at
+    # the section (Shared Drive name). A non-empty value is stripped as prefix.
+    corpus_root: str | None = None
 
     @property
     def candidate_tags(self) -> frozenset[str]:
@@ -53,7 +56,13 @@ class TagPolicy:
             names.add(self.override)
         return frozenset(names)
 
-    def resolve(self, folder_path: str) -> str:
+    def resolve(
+        self,
+        folder_path: str,
+        *,
+        filename: str = "",
+        headings: tuple[str, ...] = (),
+    ) -> str:
         """Return the tag for a document in `folder_path`."""
         if self.override:
             return self.override
@@ -67,7 +76,16 @@ class TagPolicy:
             if folder in segments:
                 return tag
 
-        return self.default_tag
+        if self.corpus_root is None:
+            return self.default_tag
+
+        return classify(
+            folder_path,
+            filename=filename,
+            headings=headings,
+            corpus_root=self.corpus_root,
+            default_tag=self.default_tag,
+        ).tag
 
 
 def parse_tag_rules(raw: str) -> tuple[tuple[str, str], ...]:
@@ -92,10 +110,20 @@ def parse_tag_rules(raw: str) -> tuple[tuple[str, str], ...]:
 
 
 def build_policy(
-    *, default_tag: str, rules: str = "", override: str | None = None
+    *,
+    default_tag: str,
+    rules: str = "",
+    override: str | None = None,
+    corpus_root: str | None = None,
 ) -> TagPolicy:
+    root: str | None
+    if corpus_root is None:
+        root = None
+    else:
+        root = corpus_root.strip()
     return TagPolicy(
         default_tag=(default_tag or RESTRICTIVE_DEFAULT).strip(),
         rules=parse_tag_rules(rules),
         override=(override or None),
+        corpus_root=root,
     )

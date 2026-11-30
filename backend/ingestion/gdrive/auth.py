@@ -81,7 +81,14 @@ def build_drive_service(
         token_json=token_json,
         service_account_json=service_account_json,
     )
-    return build("drive", "v3", credentials=credentials, cache_discovery=False)
+    # Bound hung Drive TCP reads so one file cannot stall the whole ingest.
+    import google_auth_httplib2
+    import httplib2
+
+    http = google_auth_httplib2.AuthorizedHttp(
+        credentials, http=httplib2.Http(timeout=120)
+    )
+    return build("drive", "v3", http=http, cache_discovery=False)
 
 
 def _load_credentials(
@@ -217,7 +224,15 @@ def _oauth_credentials(client_secrets_path: Path, token_path: Path) -> Credentia
     if credentials and credentials.expired and credentials.refresh_token:
         try:
             credentials.refresh(Request())
-            _save_token(credentials, token_path)
+            try:
+                _save_token(credentials, token_path)
+            except OSError:
+                # Headless hosts often mount the token read-only; the refreshed
+                # access token is still usable for this process.
+                logger.warning(
+                    "Refreshed Google token but could not write %s (read-only?).",
+                    token_path,
+                )
             return credentials
         except Exception:
             logger.warning("Token refresh failed; re-running consent.", exc_info=True)
@@ -237,7 +252,9 @@ def _oauth_credentials(client_secrets_path: Path, token_path: Path) -> Credentia
         prompt="consent",
         authorization_prompt_message=(
             "Open this URL in a browser ON THIS MACHINE to grant read-only "
-            "Drive access:\n{url}"
+            "Drive access.\n"
+            "Pick the @telecogresca account that owns the section folders "
+            "(not a personal Gmail):\n{url}"
         ),
     )
     _save_token(credentials, token_path)

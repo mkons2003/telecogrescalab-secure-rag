@@ -59,7 +59,9 @@ from ingestion.loading.pipeline import (  # noqa: E402
     LoadReport,
     load_document,
 )
+from ingestion.loading.classify import headings_from_blocks  # noqa: E402
 from ingestion.loading.postgres_registry import RegistryError  # noqa: E402
+from ingestion.loading.rbac_seed import ensure_section_rbac  # noqa: E402
 from ingestion.loading.tags import TagPolicy, TagRuleError, build_policy  # noqa: E402
 
 logger = logging.getLogger("load_ingested_data")
@@ -97,6 +99,14 @@ def parse_args() -> argparse.Namespace:
         help=(
             "Allow the resolved tag to replace the tag already stored for a "
             "document. Off by default: changing a tag changes who may read it."
+        ),
+    )
+    parser.add_argument(
+        "--replace-missing",
+        action="store_true",
+        help=(
+            "Soft-delete google_drive documents that are not in this run and "
+            "remove their Qdrant points. Use when switching corpus folders."
         ),
     )
     parser.add_argument(
@@ -142,6 +152,7 @@ def main() -> int:
             default_tag=settings.ingest_default_tag,
             rules=settings.ingest_tag_rules,
             override=args.tag,
+            corpus_root=settings.gdrive_folder_path,
         )
     except TagRuleError as exc:
         logger.error("%s", exc)
@@ -194,6 +205,7 @@ def _build_plan(input_dir: Path, args: argparse.Namespace, settings) -> Plan:
                 max_tokens=settings.chunk_max_tokens,
                 overlap_tokens=settings.chunk_overlap_tokens,
                 count_tokens=counter,
+                document_name=artifact.filename,
             ),
         )
         for artifact in artifacts
@@ -221,10 +233,22 @@ def _load(
     report = LoadReport(discovered=len(plan))
 
     with postgres_registry.connect(settings) as conn:
-        # Validate the tag policy before anything is written. A tag that does
-        # not exist would otherwise surface as a per-document failure, or — for
-        # a document that already has a tag — be silently ignored.
-        postgres_registry.assert_tags_exist(conn, policy.candidate_tags)
+        postgres_registry.apply_section_rbac_schema(conn)
+        conn.commit()
+
+        discovered_tags = {
+            policy.resolve(
+                artifact.folder_path,
+                filename=artifact.filename,
+                headings=headings_from_blocks(artifact.blocks),
+            )
+            for artifact, _chunks in plan
+        }
+        ensure_section_rbac(conn, discovered_tags)
+        conn.commit()
+
+        if policy.override or policy.rules:
+            postgres_registry.assert_tags_exist(conn, policy.candidate_tags)
 
         source_id = postgres_registry.ensure_source(
             conn,
@@ -247,6 +271,7 @@ def _load(
             job_id=job_id,
             force=args.force,
             reclassify=args.reclassify,
+            upsert_batch_size=settings.qdrant_upsert_batch_size,
         )
 
         for artifact, chunks in plan:
@@ -269,6 +294,19 @@ def _load(
                     filename=artifact.filename,
                     external_id=artifact.external_id,
                     error=str(exc),
+                )
+
+        if getattr(args, "replace_missing", False):
+            kept = [artifact.external_id for artifact, _ in plan]
+            removed = postgres_registry.soft_delete_missing(
+                conn, source_type="google_drive", keep_external_ids=kept
+            )
+            for document_id in removed:
+                vectors.delete_document_points(client, collection, document_id)
+            if removed:
+                logger.warning(
+                    "Replaced old corpus: soft-deleted %d document(s) not in this run.",
+                    len(removed),
                 )
 
         postgres_registry.finish_job(
@@ -294,7 +332,7 @@ def _print_dry_run(plan: Plan, policy: TagPolicy, input_dir: Path, model: str) -
     for artifact, chunks in plan:
         print(
             f"  {artifact.filename}  ->  {len(chunks)} chunk(s), "
-            f"tag={policy.resolve(artifact.folder_path)}, "
+            f"tag={policy.resolve(artifact.folder_path, filename=artifact.filename, headings=headings_from_blocks(artifact.blocks))}, "
             f"raw={'yes' if artifact.raw_path else 'MISSING'}"
         )
     print()

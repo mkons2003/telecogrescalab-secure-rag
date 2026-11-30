@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_REPO_ENV = Path(__file__).resolve().parents[2] / ".env"
 
 
 class MCPSettings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=_REPO_ENV if _REPO_ENV.is_file() else ".env",
         env_file_encoding="utf-8",
         env_prefix="MCP_",
         extra="ignore",
@@ -33,6 +36,16 @@ class MCPSettings(BaseSettings):
     # Escape hatch for local stdio experiments only. Must stay False for any
     # deployed configuration: it bypasses token verification entirely.
     allow_unauthenticated_stdio: bool = False
+    # When the stdio escape hatch is on, resolve this oauth_subject against
+    # PostgreSQL (e.g. role:propaganda). Empty still fail-closes (no tags).
+    dev_subject: str = ""
+    # Local HTTP experiments without Keycloak. Accepts Bearer `role:<section>`
+    # mapped to `users.oauth_subject`. Document grants still come from Postgres.
+    # Must stay False in any deployed configuration.
+    allow_local_role_tokens: bool = False
+    # Stage web. Accepts short-lived tokens signed with STAGE_TOKEN_SECRET.
+    # The browser never sees them; only the stage app mints one per question.
+    allow_stage_tokens: bool = False
 
 
 @lru_cache(maxsize=1)

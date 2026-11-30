@@ -6,7 +6,7 @@ wires tools. It does not enforce RBAC; do not treat its answers as authorized.
 
     python backend/scripts/test_search.py
     python backend/scripts/test_search.py "Quin pressupost es va aprovar?"
-    python backend/scripts/test_search.py --top-k 5 "Maria Verdaguer"
+    python backend/scripts/test_search.py --top-k 5 "Top Raices"
 """
 
 from __future__ import annotations
@@ -28,9 +28,11 @@ from config.settings import get_settings  # noqa: E402
 from ingestion.embedding import EmbeddingError, build_embedder  # noqa: E402
 from ingestion.loading import postgres_registry  # noqa: E402
 from ingestion.loading import qdrant_index as vectors  # noqa: E402
+from ingestion.retrieval import encode, rerank  # noqa: E402
+from ingestion.retrieval import search as hybrid_search  # noqa: E402
+from ingestion.retrieval.rerank import RERANK_MODEL, RerankError  # noqa: E402
 
 DEFAULT_QUERY = "Maria Verdaguer"
-DEFAULT_TOP_K = 5
 EMBEDDING_MODEL = "text-embedding-3-small"
 CHAT_MODEL = "gpt-4o-mini"
 
@@ -58,10 +60,16 @@ def parse_args() -> argparse.Namespace:
         help=f"User query (default: {DEFAULT_QUERY!r})",
     )
     parser.add_argument(
+        "--candidates",
+        type=int,
+        default=None,
+        help="Hybrid candidates before reranking (default: RETRIEVAL_CANDIDATES)",
+    )
+    parser.add_argument(
         "--top-k",
         type=int,
-        default=DEFAULT_TOP_K,
-        help=f"Number of chunks to retrieve (default: {DEFAULT_TOP_K})",
+        default=None,
+        help="Chunks kept after local reranking (default: RETRIEVAL_TOP_K)",
     )
     return parser.parse_args()
 
@@ -69,9 +77,9 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     query = " ".join(args.query).strip() if args.query else DEFAULT_QUERY
-    top_k = max(1, args.top_k)
-
     settings = get_settings()
+    top_k = max(1, args.top_k or settings.retrieval_top_k)
+    candidates = max(top_k, args.candidates or settings.retrieval_candidates)
     collection = settings.qdrant_collection
 
     try:
@@ -86,12 +94,17 @@ def main() -> int:
         return 3
 
     client = vectors.build_client(settings)
-    hits = client.search(
-        collection_name=collection,
-        query_vector=query_vector,
-        limit=top_k,
-        with_payload=True,
-    )
+    try:
+        hits = hybrid_search(
+            client,
+            collection,
+            query_vector,
+            encode(query),
+            limit=candidates,
+        )
+    except Exception as exc:
+        print(f"ERROR  hybrid search: {exc}", file=sys.stderr)
+        return 3
 
     chunk_ids = [str(hit.payload.get("chunk_id") or "") for hit in hits]
     chunk_ids = [cid for cid in chunk_ids if cid]
@@ -124,10 +137,16 @@ def main() -> int:
             }
         )
 
-    _print_chunks(query, collection, retrieved)
+    try:
+        chosen = rerank(query, retrieved, top_n=top_k)
+    except RerankError as exc:
+        print(f"ERROR  rerank: {exc}", file=sys.stderr)
+        return 3
+
+    _print_chunks(query, collection, retrieved, chosen)
 
     try:
-        answer = _generate(query, retrieved, api_key=settings.openai_api_key)
+        answer = _generate(query, chosen, api_key=settings.openai_api_key)
     except Exception as exc:
         print(f"ERROR  generation: {exc}", file=sys.stderr)
         return 3
@@ -190,23 +209,37 @@ def _generate(query: str, retrieved: list[dict], *, api_key: str) -> str:
     return (choice or "").strip() or "(resposta buida)"
 
 
-def _print_chunks(query: str, collection: str, retrieved: list[dict]) -> None:
+def _print_chunks(
+    query: str, collection: str, retrieved: list[dict], chosen: list[dict]
+) -> None:
     print()
     print(f"Consulta            {query}")
-    print(f"Embeddings          {EMBEDDING_MODEL}")
+    print(f"Embeddings          {EMBEDDING_MODEL} + bm25")
+    print(f"Rerànquing          {RERANK_MODEL}")
     print(f"Generació           {CHAT_MODEL}")
     print(f"Col·lecció Qdrant   {collection}")
-    print(f"Fragments           {len(retrieved)}")
+    print(f"Candidats híbrids   {len(retrieved)}")
+    print(f"Després del rerank  {len(chosen)}")
     print()
-    print("Fragments recuperats")
-    print("--------------------")
+    print("Candidats de la cerca híbrida")
+    print("------------------------------")
     if not retrieved:
+        print("  (cap)")
+    for index, item in enumerate(retrieved, start=1):
+        print(f"[{index}]  rrf={item['score']:.4f}  font={item['filename']}")
+    print()
+    print("Fragments enviats al model")
+    print("--------------------------")
+    if not chosen:
         print("  (cap fila a PostgreSQL per als chunk_id de Qdrant)")
         print()
         return
-    for index, item in enumerate(retrieved, start=1):
+    for index, item in enumerate(chosen, start=1):
         excerpt = _excerpt(item["text"], 400)
-        print(f"[{index}]  score={item['score']:.4f}  font={item['filename']}")
+        print(
+            f"[{index}]  rrf={item['score']:.4f}  "
+            f"rerank={item.get('rerank_score', 0):.4f}  font={item['filename']}"
+        )
         print(f"     {excerpt}")
         print()
 

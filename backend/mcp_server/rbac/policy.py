@@ -40,6 +40,8 @@ class Principal:
     user_id: int | None = None
     role_name: str | None = None
     allowed_tags: tuple[str, ...] = field(default=())
+    sees_all: bool = False
+    tester_email: str | None = None
 
     def has_scopes(self, required: tuple[str, ...]) -> bool:
         return self.scopes.issuperset(required)
@@ -58,10 +60,14 @@ def current_access_token(*, allow_unauthenticated: bool) -> AccessToken:
     if token is not None:
         return token
     if allow_unauthenticated:
+        from mcp_server.config import mcp_settings
+
+        subject = mcp_settings().dev_subject.strip() or "local-dev"
         return AccessToken(
             token="local-dev",
             client_id="local-dev",
             scopes=list(scope_registry.ALL_SCOPES),
+            subject=subject,
         )
     raise AuthorizationError(
         "Unauthenticated MCP call rejected: this server requires an OAuth 2.1 "

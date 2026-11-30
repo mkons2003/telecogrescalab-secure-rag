@@ -1,0 +1,104 @@
+erDiagram
+    roles ||--o{ users : "rol principal"
+    roles ||--o{ user_roles : "membres"
+    users ||--o{ user_roles : "pertinences"
+    roles ||--o{ role_permissions : "concedeix"
+    document_tags ||--o{ role_permissions : "etiquetes concedides"
+    roles ||--o{ role_mcp_scopes : "té"
+    mcp_scopes ||--o{ role_mcp_scopes : "assignat a"
+    document_tags ||--o{ documents : "classifica"
+    documents ||--o{ document_chunks : "es fragmenta en"
+    document_tags ||--o{ document_chunks : "còpia de l'etiqueta"
+    documents ||--o| email_metadata : "si és correu"
+    data_sources ||--o{ documents : "origen"
+    data_sources ||--o{ ingestion_jobs : "execucions"
+    ingestion_jobs ||--o{ documents : "carregat per"
+    users ||--o{ audit_logs : "pregunta"
+    mcp_clients ||--o{ audit_logs : "client"
+
+    roles {
+        int role_id PK
+        varchar role_name UK
+        bool sees_all
+    }
+    users {
+        int user_id PK
+        varchar email UK
+        int role_id FK
+        varchar oauth_subject UK
+        bool is_active
+    }
+    user_roles {
+        int user_id PK
+        int role_id PK
+    }
+    document_tags {
+        int tag_id PK
+        varchar tag_name UK
+    }
+    role_permissions {
+        int role_id PK
+        int tag_id PK
+    }
+    mcp_scopes {
+        varchar scope_name PK
+    }
+    role_mcp_scopes {
+        int role_id PK
+        varchar scope_name PK
+    }
+    mcp_clients {
+        varchar client_id PK
+        bool is_active
+    }
+    documents {
+        uuid document_id PK
+        varchar source_type
+        varchar external_id
+        int tag_id FK
+        varchar file_hash_sha256
+        text minio_key
+        timestamptz vectors_indexed_at
+        bool is_deleted
+    }
+    document_chunks {
+        uuid chunk_id PK
+        uuid document_id FK
+        int chunk_index
+        text chunk_text
+        int tag_id FK
+        uuid qdrant_point_id UK
+        jsonb source_locators
+    }
+    email_metadata {
+        uuid document_id PK
+        varchar message_id UK
+        varchar thread_id
+        varchar sender_email
+        text_array recipients
+        timestamptz sent_at
+    }
+    data_sources {
+        int source_id PK
+        varchar source_type
+        text sync_cursor
+    }
+    ingestion_jobs {
+        uuid job_id PK
+        int source_id FK
+        varchar status
+    }
+    audit_logs {
+        bigint log_id PK
+        int user_id FK
+        varchar mcp_tool_name
+        varchar mcp_client_id
+        text_array granted_scopes
+        text_array allowed_tags
+        text query_text
+        text response_text
+        uuid_array chunks_returned
+        varchar response_status
+        varchar conversation_id
+        int conversation_turn
+    }

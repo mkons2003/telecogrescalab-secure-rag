@@ -1,0 +1,10 @@
+{
+  "domain": "telecogresca.com",
+  "addresses": {
+    "rree@telecogresca.com": {"tag": "finances", "kind": "mailbox"},
+    "marqueting@telecogresca.com": {"tag": "marqueting", "kind": "mailbox"},
+    "propaganda@telecogresca.com": {"tag": "propaganda", "kind": "mailbox"},
+    "totgresca@telecogresca.com": {"tag": "totgresca", "kind": "group"},
+    "junta@telecogresca.com": {"tag": "junta", "kind": "group"}
+  }
+}

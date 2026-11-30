@@ -1,0 +1,224 @@
+# Stage on Estornell. Nginx Proxy Manager already owns ports 80 and 443 and
+# reaches this web by its container name on the external network "proxy".
+# Nothing else is published on the host.
+#
+#   docker compose -f /opt/docker/telecogresca-stage/docker-compose.yml up -d --build
+
+name: telecogresca-stage
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: telecogrescalab-postgres
+    environment:
+      POSTGRES_DB: telecogrescalab
+      POSTGRES_USER: app_user
+      POSTGRES_PASSWORD: ${PG_PASSWORD}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app_user -d telecogrescalab"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  qdrant:
+    image: qdrant/qdrant:v1.15.4
+    container_name: telecogrescalab-qdrant
+    volumes:
+      - qdrant_data:/qdrant/storage
+    environment:
+      QDRANT__SERVICE__GRPC_PORT: 6334
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/6333'"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  minio:
+    image: quay.io/minio/minio:latest
+    container_name: telecogrescalab-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_PASSWORD}
+    volumes:
+      - minio_data:/data
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  mcp-server:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: telecogrescalab-mcp
+    command: ["python", "-m", "mcp_server.server"]
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: telecogrescalab
+      POSTGRES_USER: app_user
+      PG_PASSWORD: ${PG_PASSWORD}
+      QDRANT_HOST: qdrant
+      QDRANT_PORT: 6333
+      MINIO_ENDPOINT: minio:9000
+      MINIO_USER: ${MINIO_USER}
+      MINIO_PASSWORD: ${MINIO_PASSWORD}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      # Local chat by default: prompts + chunks stay on Estornell (Ollama).
+      CHAT_PROVIDER: ${CHAT_PROVIDER:-ollama}
+      CHAT_MODEL: ${CHAT_MODEL:-qwen2.5:7b-instruct}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434/v1}
+      RERANK_MODEL: ${RERANK_MODEL:-ms-marco-MiniLM-L-12-v2}
+      RETRIEVAL_CANDIDATES: ${RETRIEVAL_CANDIDATES:-80}
+      RETRIEVAL_TOP_K: ${RETRIEVAL_TOP_K:-12}
+      RETRIEVAL_EXPAND_QUERY: ${RETRIEVAL_EXPAND_QUERY:-true}
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: 8080
+      MCP_RESOURCE_SERVER_URL: http://mcp-server:8080/mcp
+      MCP_ALLOW_LOCAL_ROLE_TOKENS: "false"
+      MCP_ALLOW_STAGE_TOKENS: "true"
+      STAGE_TOKEN_SECRET: ${STAGE_TOKEN_SECRET}
+    volumes:
+      - ./db/init:/db/init:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      ollama:
+        condition: service_started
+    networks:
+      - backend
+    restart: unless-stopped
+
+  # Local OpenAI-compatible LLM. Answers never leave Estornell.
+  ollama:
+    image: ollama/ollama:latest
+    container_name: telecogrescalab-ollama
+    volumes:
+      - ollama_data:/root/.ollama
+    networks:
+      - backend
+    restart: unless-stopped
+
+  stage:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: telecogrescalab-stage
+    command: ["python", "-m", "stage.server"]
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: telecogrescalab
+      POSTGRES_USER: app_user
+      PG_PASSWORD: ${PG_PASSWORD}
+      QDRANT_HOST: qdrant
+      QDRANT_PORT: 6333
+      MINIO_ENDPOINT: minio:9000
+      MINIO_USER: ${MINIO_USER}
+      MINIO_PASSWORD: ${MINIO_PASSWORD}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      CHAT_PROVIDER: ${CHAT_PROVIDER:-ollama}
+      CHAT_MODEL: ${CHAT_MODEL:-qwen2.5:7b-instruct}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434/v1}
+      RERANK_MODEL: ${RERANK_MODEL:-ms-marco-MiniLM-L-12-v2}
+      RETRIEVAL_CANDIDATES: ${RETRIEVAL_CANDIDATES:-80}
+      RETRIEVAL_TOP_K: ${RETRIEVAL_TOP_K:-12}
+      RETRIEVAL_EXPAND_QUERY: ${RETRIEVAL_EXPAND_QUERY:-true}
+      STAGE_TOKEN_SECRET: ${STAGE_TOKEN_SECRET}
+      STAGE_SESSION_SECRET: ${STAGE_SESSION_SECRET}
+      STAGE_GOOGLE_CLIENT_ID: ${STAGE_GOOGLE_CLIENT_ID:-}
+      STAGE_GOOGLE_CLIENT_SECRET: ${STAGE_GOOGLE_CLIENT_SECRET:-}
+      STAGE_PUBLIC_URL: https://ask.telecogresca.com
+      STAGE_ALLOWED_DOMAIN: ${STAGE_ALLOWED_DOMAIN:-telecogresca.com}
+      STAGE_MCP_URL: http://mcp-server:8080/mcp
+      STAGE_SPAWN_MCP: "false"
+      STAGE_ALLOW_DEV_LOGIN: "false"
+      STAGE_JUNTA_CODE: ${STAGE_JUNTA_CODE:-}
+      STAGE_REVIEW_CODE: ${STAGE_REVIEW_CODE:-}
+      # Only these Google accounts may temporarily ask as another section.
+      STAGE_SECURITY_PROBE_EMAILS: ${STAGE_SECURITY_PROBE_EMAILS:-broquil@telecogresca.com}
+      # The browser reaches this app only through oauth2-proxy, which sets the
+      # email and Google groups. Stage is not on the public proxy network.
+      STAGE_AUTH_PROXY: "true"
+    volumes:
+      - stage_avatars:/data/stage_avatars
+      - ./db/init:/db/init:ro
+      - ./backend/stage/static:/app/stage/static:ro
+    depends_on:
+      mcp-server:
+        condition: service_started
+    networks:
+      - backend
+    restart: unless-stopped
+
+  # Google login in front of the stage. Nginx Proxy Manager only forwards
+  # TLS to this container. No group is listed, so every @telecogresca.com
+  # account can enter and the groups they belong to are sent upstream.
+  # Secrets and service-account.json stay on the server.
+  oauth2-proxy:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6
+    container_name: oauth2-proxy
+    restart: unless-stopped
+    volumes:
+      - ./oauth2-proxy/service-account.json:/etc/oauth2-proxy/service-account.json:ro
+    ports:
+      - "127.0.0.1:4180:4180"
+    environment:
+      OAUTH2_PROXY_PROVIDER: google
+      OAUTH2_PROXY_SKIP_PROVIDER_BUTTON: "true"
+      OAUTH2_PROXY_PROMPT: select_account
+      OAUTH2_PROXY_APPROVAL_PROMPT: auto
+      OAUTH2_PROXY_LOGIN_URL: https://accounts.google.com/o/oauth2/auth?access_type=offline&hd=telecogresca.com
+      OAUTH2_PROXY_CLIENT_ID: ${OAUTH2_PROXY_CLIENT_ID}
+      OAUTH2_PROXY_CLIENT_SECRET: ${OAUTH2_PROXY_CLIENT_SECRET}
+      OAUTH2_PROXY_COOKIE_SECRET: ${OAUTH2_PROXY_COOKIE_SECRET}
+      OAUTH2_PROXY_EMAIL_DOMAINS: telecogresca.com
+      OAUTH2_PROXY_GOOGLE_ADMIN_EMAIL: admin@telecogresca.com
+      OAUTH2_PROXY_GOOGLE_SERVICE_ACCOUNT_JSON: /etc/oauth2-proxy/service-account.json
+      OAUTH2_PROXY_WHITELIST_DOMAINS: ask.telecogresca.com
+      OAUTH2_PROXY_COOKIE_SECURE: "true"
+      OAUTH2_PROXY_COOKIE_NAME: _oauth2_proxy_ask2
+      OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
+      OAUTH2_PROXY_UPSTREAMS: http://stage:8090
+      OAUTH2_PROXY_UPSTREAM_TIMEOUT: 180s
+      OAUTH2_PROXY_REVERSE_PROXY: "true"
+      OAUTH2_PROXY_SET_XAUTHREQUEST: "true"
+      OAUTH2_PROXY_PASS_USER_HEADERS: "true"
+      OAUTH2_PROXY_REDIRECT_URL: https://ask.telecogresca.com/oauth2/callback
+    networks:
+      - backend
+      - proxy
+    depends_on:
+      stage:
+        condition: service_started
+
+volumes:
+  pg_data:
+  qdrant_data:
+  minio_data:
+  stage_avatars:
+  ollama_data:
+
+networks:
+  backend:
+  proxy:
+    external: true
+    name: proxy

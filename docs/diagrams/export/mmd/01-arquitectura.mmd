@@ -1,0 +1,60 @@
+flowchart LR
+    classDef planned fill:#f3f3f3,stroke:#999,stroke-dasharray:5 5,color:#666
+    classDef store fill:#e8f0fe,stroke:#3367d6
+    classDef boundary fill:#fff4e5,stroke:#e8710a
+
+    subgraph SRC["Fonts"]
+        GD["Google Drive<br/>TFG/TELECOGRESCA-RAG"]
+        GM["Gmail / Workspace<br/>històric .mbox + diari"]:::planned
+    end
+
+    subgraph ING["Ingesta · backend/ingestion"]
+        DISC["GDriveClient<br/>descobriment i descàrrega"]
+        EXT["Extractors<br/>PDF · DOC · DOCX · ODT · XLSX · TXT · HTML"]
+        PII["Redacció de DNI/NIE"]
+        ART["Artefactes locals<br/>data/ingestion_test"]
+        CLS["Classificació<br/>secció · totgresca · restricted"]
+        CH["Fragmentació<br/>256 tokens, solapament 24"]
+        EMB["Embeddings<br/>dense 1536 + BM25"]
+        LOAD["Carregador idempotent"]
+        MAIL["Extractor de correu<br/>fil · citacions · signatures · adjunts"]:::planned
+    end
+
+    subgraph DATA["Dades"]
+        MINIO[("MinIO<br/>blobs crus")]:::store
+        PG[("PostgreSQL 16<br/>registre · RBAC · auditoria")]:::store
+        QD[("Qdrant<br/>vectors · payload opac")]:::store
+    end
+
+    subgraph MCP["Servidor MCP · backend/mcp_server"]
+        VER["Verificació del token"]:::boundary
+        GUARD["authorize_tool_call<br/>scopes · etiquetes · prefiltre"]:::boundary
+        TOOLS["Eines<br/>search · ask · get_chunk · metadata · tags"]
+        AUD["Auditoria"]
+    end
+
+    subgraph CLI["Clients MCP"]
+        ASK["ask.py<br/>Bearer role:secció"]
+        HOST["Amfitrió LLM<br/>Claude · agents"]
+        WEB["Web de stage<br/>login Google + valoració"]:::planned
+    end
+
+    OAI["OpenAI<br/>embeddings · gpt-4o-mini"]
+
+    GD --> DISC --> EXT --> PII --> ART
+    ART --> CLS --> CH --> EMB --> LOAD
+    GM -.-> MAIL -.-> PII
+    LOAD --> MINIO
+    LOAD --> PG
+    LOAD --> QD
+    EMB --- OAI
+
+    ASK --> VER
+    HOST --> VER
+    WEB -.-> VER
+    VER --> GUARD --> TOOLS
+    GUARD -- "grants per crida" --> PG
+    TOOLS -- "cerca prefiltrada" --> QD
+    TOOLS -- "re-check + text" --> PG
+    TOOLS -- "resposta" --- OAI
+    TOOLS --> AUD --> PG

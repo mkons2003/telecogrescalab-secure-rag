@@ -1,0 +1,61 @@
+flowchart LR
+    classDef planned fill:#f3f3f3,stroke:#999,stroke-dasharray:5 5,color:#666
+
+    subgraph INFRA["Infraestructura"]
+        direction LR
+        DOCKER["Docker Compose"]
+        PY["Python 3.13"]
+        PYTEST["pytest"]
+        CADDY["Caddy · HTTPS<br/>stage"]:::planned
+        VPS["Servidor UE<br/>stage"]:::planned
+    end
+
+    subgraph CONN["Connectors"]
+        direction LR
+        GAPI["google-api-python-client<br/>google-auth · oauthlib"]
+        GMAIL["Gmail API<br/>delegació de domini"]:::planned
+        MBOX["mailbox · email<br/>.mbox de Takeout"]:::planned
+    end
+
+    subgraph PARSE["Extracció i neteja"]
+        direction LR
+        PDF["pdfplumber"]
+        DOCX["python-docx"]
+        DOC["olefile<br/>.doc antic"]
+        XLS["openpyxl · xlrd · pandas"]
+        HTML["beautifulsoup4 · lxml"]
+        RE["re<br/>DNI · signatures · citacions"]
+    end
+
+    subgraph NLP["Fragmentació i vectors"]
+        direction LR
+        TIK["tiktoken"]
+        OAIE["OpenAI<br/>text-embedding-3-small"]
+        TEN["tenacity<br/>reintents"]
+        BM25["BM25 propi<br/>hash CRC-32"]
+    end
+
+    subgraph STORE["Emmagatzematge"]
+        direction LR
+        PSY["psycopg 3 → PostgreSQL 16"]
+        QCL["qdrant-client → Qdrant 1.15"]
+        BOTO["boto3 → MinIO"]
+    end
+
+    subgraph RAG["Recuperació i resposta"]
+        direction LR
+        RRF["Qdrant RRF<br/>dense + BM25, top 50"]
+        FR["FlashRank<br/>ms-marco-MiniLM-L-12-v2, top 10"]
+        GPT["OpenAI gpt-4o-mini"]
+    end
+
+    subgraph SEC["Frontera MCP i seguretat"]
+        direction LR
+        MCPSDK["mcp SDK v2<br/>Streamable HTTP"]
+        OAUTH["OAuth 2.1 resource server<br/>RFC 7662 · 8707 · 9728"]
+        KC["Keycloak<br/>producció"]:::planned
+        GLOGIN["Google Sign-In<br/>stage"]:::planned
+        PYD["pydantic · pydantic-settings"]
+    end
+
+    INFRA ~~~ CONN --> PARSE --> NLP --> STORE --> RAG --> SEC

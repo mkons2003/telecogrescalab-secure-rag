@@ -1,0 +1,25 @@
+flowchart TB
+    subgraph S1["test_gdrive_ingestion.py · sense bases de dades"]
+        A1["Resoldre la carpeta arrel"] --> A2["Recórrer subcarpetes<br/>breadcrumbs = camí"]
+        A2 --> A3{"Format suportat?"}
+        A3 -- no --> A3x["Saltat i anotat<br/>al manifest"]
+        A3 -- sí --> A4["Baixar o exportar<br/>+ SHA-256"]
+        A4 --> A5["Extreure blocs<br/>amb localitzador"]
+        A5 --> A6["Redactar DNI/NIE"]
+        A6 --> A7["Escriure artefacte<br/>raw + extracted/*.json"]
+    end
+
+    subgraph S2["load_ingested_data.py · càrrega idempotent"]
+        B1["Llegir artefacte<br/>verificar hash"] --> B2{"Mateix hash, mateix model<br/>i vectors confirmats?"}
+        B2 -- sí --> B2x["Saltat"]
+        B2 -- no --> B3["Classificar<br/>secció · totgresca · restricted"]
+        B3 --> B4["Fragmentar<br/>256 tokens, prefix de fitxer"]
+        B4 --> B5["1 · MinIO<br/>clau per hash, si no hi és"]
+        B5 --> B6["2 · PostgreSQL en una transacció<br/>document + chunks, marca a NULL"]
+        B6 --> B7["3 · Qdrant<br/>dense + BM25, lots de 100<br/>i esborrar punts sobrants"]
+        B7 --> B8["4 · Marca vectors_indexed_at"]
+        B8 --> B9["Sembrar rols de secció<br/>i usuaris role:secció"]
+    end
+
+    A7 --> B1
+    B6 -. "si falla Qdrant, la marca queda NULL<br/>i la propera execució ho refà" .-> B1

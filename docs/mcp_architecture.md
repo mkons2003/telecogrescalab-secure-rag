@@ -51,6 +51,7 @@ Step 4 is the enforcement of **INV-1**. Qdrant has no concept of users: an unfil
 - **Document text is not a resource.** Hosts attach MCP resources into prompts without a tool call, so chunk text stays behind `get_document_chunk`, where the tag check and audit record happen per call. Resources publish only the RBAC model and the caller's own tag list.
 - **MinIO blobs are not exposed at all.** Raw PDFs and EMLs carry unmasked PII and original attachments. If re-processing ever needs them, the path is an admin tool issuing a short-lived presigned URL, not a resource URI.
 - **stdio is not a deployment target.** A pipe has no `Authorization` header, so the token verifier is never consulted there. `MCP_ALLOW_UNAUTHENTICATED_STDIO` exists for local experiments only and logs a warning on startup.
+- **Local role bearers are not a deployment target.** `MCP_ALLOW_LOCAL_ROLE_TOKENS` lets `Authorization: Bearer role:<section>` skip Keycloak so `backend/scripts/ask.py` can exercise the same MCP tools. The subject still has to exist in `users.oauth_subject`; tag grants still come from PostgreSQL. Keep the flag false anywhere that is not a developer machine.
 
 ## 5. Fail-closed defaults
 
@@ -65,4 +66,4 @@ Step 4 is the enforcement of **INV-1**. Qdrant has no concept of users: an unfil
 
 ## 6. Audit
 
-`audit_logs` gains `mcp_tool_name`, `mcp_client_id`, `mcp_request_id`, `granted_scopes`, and `allowed_tags`, so each row shows which agent invoked which capability under which grants. `user_id` became nullable because machine-to-machine calls have a client but not always a user; a `CHECK` constraint requires at least one of the two, since an unattributable row is not an audit row. Denied calls are recorded as well — a rejection is the evidence that RBAC held.
+`audit_logs` gains `mcp_tool_name`, `mcp_client_id`, `mcp_request_id`, `granted_scopes`, and `allowed_tags`, so each row shows which agent invoked which capability under which grants. `user_id` became nullable because machine-to-machine calls have a client but not always a user; a `CHECK` constraint requires at least one of the two, since an unattributable row is not an audit row. Denied calls are recorded as well — a rejection is the evidence that RBAC held. Follow-up turns add `conversation_id` and `conversation_turn`; the user's wording is stored as `query_text`, while search may concatenate the previous question. Last-turn chunk ids are re-checked against the current role's tags before they are reused.

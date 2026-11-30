@@ -29,6 +29,7 @@ async def resolve_principal(token: AccessToken, pool: object | None) -> Principa
         subject=subject,
         client_id=token.client_id,
         scopes=frozenset(token.scopes),
+        tester_email=_tester(token),
     )
     if pool is None:
         return base
@@ -39,7 +40,7 @@ async def resolve_principal(token: AccessToken, pool: object | None) -> Principa
             f"Token subject {subject!r} is not linked to an active user account."
         )
 
-    user_id, role_name, allowed_tags = record
+    user_id, role_name, allowed_tags, sees_all = record
     return Principal(
         subject=subject,
         client_id=token.client_id,
@@ -47,18 +48,41 @@ async def resolve_principal(token: AccessToken, pool: object | None) -> Principa
         user_id=user_id,
         role_name=role_name,
         allowed_tags=tuple(allowed_tags),
+        sees_all=sees_all,
+        tester_email=base.tester_email,
     )
+
+
+def _tester(token: AccessToken) -> str | None:
+    claims = getattr(token, "claims", None) or {}
+    if not isinstance(claims, dict):
+        return None
+    email = str(claims.get("tester") or "").strip().casefold()
+    return email or None
 
 
 async def _lookup_user_grants(
     pool: object, subject: str
-) -> tuple[int, str, list[str]] | None:
-    """Read `(user_id, role_name, allowed_tags)` for an OAuth subject.
+) -> tuple[int, str, list[str], bool] | None:
+    """Read grants for an OAuth subject from `v_user_allowed_tags`."""
+    import asyncio
 
-    Backed by the `v_user_allowed_tags` view from
-    `db/init/003_mcp_rbac_schema.sql`. Implemented in Phase 2 alongside the
-    PostgreSQL client in `backend/db/`.
-    """
-    raise NotImplementedError(
-        "PostgreSQL RBAC lookup is implemented in Phase 2 (backend/db/postgres.py)."
-    )
+    from ingestion.loading import postgres_registry
+
+    def _read() -> tuple[int, str, list[str], bool] | None:
+        owns_connection = False
+        conn = pool
+        if not hasattr(pool, "cursor"):
+            conn = postgres_registry.connect(pool)
+            owns_connection = True
+        try:
+            found = postgres_registry.lookup_user_grants(conn, subject)
+        finally:
+            if owns_connection:
+                conn.close()
+        if found is None:
+            return None
+        user_id, role_name, tags, sees_all = found
+        return user_id, role_name, list(tags), sees_all
+
+    return await asyncio.to_thread(_read)

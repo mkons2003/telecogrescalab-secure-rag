@@ -1,0 +1,125 @@
+classDiagram
+    direction LR
+
+    class MCPServer {
+        <<SDK mcp>>
+        +tool()
+        +resource(uri)
+        +run(transport)
+    }
+    class TokenVerifier {
+        <<SDK mcp>>
+        +verify_token(token) AccessToken
+    }
+    class AccessToken {
+        <<SDK mcp>>
+        +str token
+        +str client_id
+        +list scopes
+        +str subject
+        +str resource
+        +int expires_at
+    }
+    class IntrospectionTokenVerifier {
+        -str introspection_endpoint
+        -str resource_url
+        +verify_token(token) AccessToken
+        -matching_audience(aud) str
+    }
+    class LocalRoleTokenVerifier {
+        -TokenVerifier inner
+        -str resource_url
+        +verify_token(token) AccessToken
+    }
+    class MCPSettings {
+        +str resource_server_url
+        +str oauth_issuer_url
+        +str oauth_introspection_endpoint
+        +bool allow_unauthenticated_stdio
+        +bool allow_local_role_tokens
+    }
+    class Settings {
+        +str postgres_host
+        +str qdrant_host
+        +str embedding_model
+        +int retrieval_candidates
+    }
+    class StackClients {
+        +Settings settings
+        +Any qdrant
+        +Any pg_pool
+        +Any rerank_score_fn
+    }
+    class Principal {
+        +str subject
+        +str client_id
+        +frozenset scopes
+        +int user_id
+        +str role_name
+        +tuple allowed_tags
+        +bool sees_all
+        +has_scopes(required) bool
+    }
+    class AuthorizedCall {
+        +Principal principal
+        +str tool_name
+        +str request_id
+    }
+    class ToolError {
+        <<SDK mcp>>
+    }
+    class AuthorizationError
+    class ToolCallAudit {
+        +str mcp_tool_name
+        +str mcp_request_id
+        +str mcp_client_id
+        +tuple granted_scopes
+        +tuple allowed_tags
+        +int user_id
+        +str response_status
+        +str query_text
+        +str response_text
+        +tuple chunks_returned
+        +str conversation_id
+        +datetime created_at
+    }
+    class scopes {
+        <<mòdul>>
+        +TOOL_SCOPES dict
+        +BASELINE_SCOPES tuple
+        +required_scopes(tool) tuple
+    }
+    class policy {
+        <<mòdul>>
+        +current_access_token() AccessToken
+        +require_scopes(principal, tool)
+        +assert_pre_filter(principal, tool) tuple
+    }
+    class guard {
+        <<mòdul>>
+        +authorize_tool_call(ctx, tool) AuthorizedCall
+    }
+    class knowledge {
+        <<mòdul>>
+        +search_authorized(query, allowed_tags) list
+        +load_pinned_chunks(ids, allowed_tags) list
+        +generate_answer(query, chunks) str
+    }
+
+    IntrospectionTokenVerifier --|> TokenVerifier
+    LocalRoleTokenVerifier --|> TokenVerifier
+    LocalRoleTokenVerifier o-- TokenVerifier : delega JWT
+    TokenVerifier ..> AccessToken : retorna
+    MCPServer o-- TokenVerifier
+    MCPServer o-- StackClients : lifespan
+    StackClients o-- Settings
+    AuthorizationError --|> ToolError
+    guard ..> policy
+    guard ..> Principal : resolve_principal()
+    policy ..> scopes
+    policy ..> AuthorizationError : llença
+    guard ..> AuthorizedCall : retorna
+    AuthorizedCall *-- Principal
+    guard ..> ToolCallAudit : denegacions
+    knowledge ..> Principal : allowed_tags
+    ToolCallAudit ..> Principal : es construeix de
