@@ -6,6 +6,7 @@ This repository runs automated tests on every push to `main` and on every pull r
 
 | Job | Scope | External services |
 | :--- | :--- | :--- |
+| **Lint** | Static analysis with Ruff (`ruff check .`, version pinned in `backend/requirements-dev.txt`) | None |
 | **Unit tests** | RBAC, ingestion logic, retrieval, PII redaction, trial UI helpers | None. Qdrant runs in memory; object storage is a test double. |
 | **Integration tests** | Document load path against real PostgreSQL (migrations, chunks, tag grants) | Temporary PostgreSQL 16 started only for the job |
 
@@ -21,6 +22,7 @@ This repository runs automated tests on every push to `main` and on every pull r
 
 ```bash
 pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+cd backend && ruff check .
 cd backend && pytest
 ```
 
@@ -28,5 +30,5 @@ Integration tests need PostgreSQL. Without a server they are skipped locally unl
 
 ## What this does *not* do (yet)
 
-- Linting (ruff), coverage reporting, or deployment to production.
+- Coverage reporting or deployment to production.
 - OpenAI or Google Drive calls in CI (those paths are covered by unit tests with doubles).

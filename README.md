@@ -58,14 +58,15 @@ A local question, with a development role token:
 
 ## Continuous integration
 
-GitHub Actions runs the unit and integration tests on every push to `main` and on every pull request that targets it.
+GitHub Actions runs linting, unit tests, and integration tests on every push to `main` and on every pull request that targets it.
 
+- **Lint** runs `ruff check .` (version pinned in `backend/requirements-dev.txt`).
 - **Unit tests** need no external services.
 - **Integration tests** need PostgreSQL. CI starts a temporary PostgreSQL 16, and the job fails if the database is unreachable. Locally, these tests are skipped when there is no server.
 
-To run the tests locally: `cd backend && pytest`.
+To run locally: `cd backend && ruff check .` and `cd backend && pytest`.
 
-The pipeline only runs tests. It does not deploy the server.
+The pipeline only runs checks and tests. It does not deploy the server.
 
 ## Security invariants
 
