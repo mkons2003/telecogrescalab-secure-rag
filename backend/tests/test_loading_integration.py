@@ -6,7 +6,8 @@ cannot be proved with a stubbed database: the partial unique index, the
 are all server behaviour.
 
 The whole module skips when no server is reachable, so the suite stays runnable
-without one. To run it:
+without one. In CI (`CI=true`), or when `LOADER_TEST_DSN` is set, an unreachable
+server is a failure instead. To run it:
 
     pg_ctlcluster 16 main start
     createdb ... && LOADER_TEST_DSN=postgresql://user:pass@127.0.0.1/db pytest
@@ -48,13 +49,23 @@ def _dsn() -> str:
     return f"postgresql://{user}:{password}@{host}:{port}/{database}"
 
 
+def _database_required() -> bool:
+    """True in CI, or when a test database was named explicitly."""
+    in_ci = os.environ.get("CI", "").casefold() == "true"
+    return in_ci or bool(os.environ.get("LOADER_TEST_DSN"))
+
+
 @pytest.fixture(scope="module")
 def conn():
-    psycopg = pytest.importorskip("psycopg")
     try:
+        import psycopg
+
         connection = psycopg.connect(_dsn(), connect_timeout=3)
-    except Exception as exc:  # noqa: BLE001 - absence of a server is a skip
-        pytest.skip(f"No PostgreSQL server for the loader tests: {exc}")
+    except Exception as exc:  # noqa: BLE001 - absence of a server is a local skip
+        reason = f"No PostgreSQL server for the loader tests: {exc}"
+        if _database_required():
+            pytest.fail(reason, pytrace=False)
+        pytest.skip(reason)
 
     schema = f"loader_test_{uuid.uuid4().hex[:8]}"
     with connection.cursor() as cur:
