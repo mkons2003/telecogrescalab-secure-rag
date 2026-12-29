@@ -1,5 +1,7 @@
 # Secure RAG with RBAC and MCP
 
+[![CI](https://github.com/mkons2003/telecogrescalab-secure-rag/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mkons2003/telecogrescalab-secure-rag/actions/workflows/ci.yml)
+
 Bachelor's thesis at FIB, Universitat Politècnica de Catalunya. A document assistant for the student association Telecogresca: members can ask questions about internal files, and the system only returns fragments their role is allowed to see.
 
 The model never talks to the databases. Every question goes through an MCP server, which checks the caller's role before any text is read.
