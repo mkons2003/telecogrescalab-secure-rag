@@ -152,12 +152,21 @@ services:
       STAGE_SPAWN_MCP: "false"
       STAGE_ALLOW_DEV_LOGIN: "false"
       STAGE_JUNTA_CODE: ${STAGE_JUNTA_CODE:-}
+      STAGE_MUSICA_CODE: ${STAGE_MUSICA_CODE:-}
+      STAGE_IT_CODE: ${STAGE_IT_CODE:-}
       STAGE_REVIEW_CODE: ${STAGE_REVIEW_CODE:-}
       # Only these Google accounts may temporarily ask as another section.
       STAGE_SECURITY_PROBE_EMAILS: ${STAGE_SECURITY_PROBE_EMAILS:-broquil@telecogresca.com}
       # The browser reaches this app only through oauth2-proxy, which sets the
       # email and Google groups. Stage is not on the public proxy network.
       STAGE_AUTH_PROXY: "true"
+      # Asks open again. Section pick is allowed while Google groups are off.
+      STAGE_ASK_PAUSED: ${STAGE_ASK_PAUSED:-false}
+      STAGE_ASK_PAUSED_MESSAGE: ${STAGE_ASK_PAUSED_MESSAGE:-}
+      STAGE_TRIAL_ENDED: ${STAGE_TRIAL_ENDED:-false}
+      STAGE_POINTS_FROZEN: ${STAGE_POINTS_FROZEN:-false}
+      STAGE_POINTS_CUTOFF: ${STAGE_POINTS_CUTOFF:-}
+      STAGE_ALLOW_SECTION_PICK: ${STAGE_ALLOW_SECTION_PICK:-true}
     volumes:
       - stage_avatars:/data/stage_avatars
       - ./db/init:/db/init:ro
@@ -191,8 +200,12 @@ services:
       OAUTH2_PROXY_CLIENT_SECRET: ${OAUTH2_PROXY_CLIENT_SECRET}
       OAUTH2_PROXY_COOKIE_SECRET: ${OAUTH2_PROXY_COOKIE_SECRET}
       OAUTH2_PROXY_EMAIL_DOMAINS: telecogresca.com
-      OAUTH2_PROXY_GOOGLE_ADMIN_EMAIL: admin@telecogresca.com
-      OAUTH2_PROXY_GOOGLE_SERVICE_ACCOUNT_JSON: /etc/oauth2-proxy/service-account.json
+      # Group lookup DISABLED until a real Workspace Super Admin is set.
+      # With admin@telecogresca.com the Directory API returns invalid_grant and
+      # oauth2-proxy exits (502). To re-enable automatic sections, set both:
+      #   OAUTH2_PROXY_GOOGLE_ADMIN_EMAIL=real-super-admin@telecogresca.com
+      #   OAUTH2_PROXY_GOOGLE_SERVICE_ACCOUNT_JSON=/etc/oauth2-proxy/service-account.json
+      # and recreate this service. Until then stage offers manual section pick.
       OAUTH2_PROXY_WHITELIST_DOMAINS: ask.telecogresca.com
       OAUTH2_PROXY_COOKIE_SECURE: "true"
       OAUTH2_PROXY_COOKIE_NAME: _oauth2_proxy_ask2
