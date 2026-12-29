@@ -22,7 +22,7 @@ def extract(content: bytes) -> ExtractedDocument:
 
     try:
         pdf = pdfplumber.open(io.BytesIO(content))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - corrupt or mislabeled PDF bytes
         # Corrupt or non-PDF bytes labeled as application/pdf.
         logger.warning("Cannot open PDF: %s", exc)
         return ExtractedDocument(
@@ -35,7 +35,7 @@ def extract(content: bytes) -> ExtractedDocument:
         for page_number, page in enumerate(pdf.pages, start=1):
             try:
                 text = page.extract_text() or ""
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - skip unreadable pages
                 warnings.append(f"page {page_number}: {exc}")
                 continue
 

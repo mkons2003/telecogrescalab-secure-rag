@@ -21,18 +21,18 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def drive_file(**overrides) -> DriveFile:
-    defaults = dict(
-        id="1AbCdEf",
-        name="Acta Assemblea 2026-03",
-        mime_type="application/vnd.google-apps.document",
-        web_view_link="https://docs.google.com/document/d/1AbCdEf/edit",
-        created_time="2026-03-01T10:00:00.000Z",
-        modified_time="2026-03-02T11:30:00.000Z",
-        size_bytes=4096,
-        md5_checksum=None,
-        parent_id="parent-1",
-        breadcrumbs=("marti", "actes"),
-    )
+    defaults = {
+        "id": "1AbCdEf",
+        "name": "Acta Assemblea 2026-03",
+        "mime_type": "application/vnd.google-apps.document",
+        "web_view_link": "https://docs.google.com/document/d/1AbCdEf/edit",
+        "created_time": "2026-03-01T10:00:00.000Z",
+        "modified_time": "2026-03-02T11:30:00.000Z",
+        "size_bytes": 4096,
+        "md5_checksum": None,
+        "parent_id": "parent-1",
+        "breadcrumbs": ("marti", "actes"),
+    }
     defaults.update(overrides)
     return DriveFile(**defaults)
 
@@ -136,7 +136,7 @@ def test_record_carries_full_provenance() -> None:
 
 
 def test_plain_text_blocks_record_line_offsets() -> None:
-    extracted = extract_text("Primer paràgraf.\n\nSegon paràgraf.".encode("utf-8"))
+    extracted = extract_text("Primer paràgraf.\n\nSegon paràgraf.".encode())
     assert [block.locator["line_start"] for block in extracted.blocks] == [1, 3]
 
 

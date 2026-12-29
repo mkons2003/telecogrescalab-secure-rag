@@ -9,7 +9,12 @@ from __future__ import annotations
 import pytest
 
 from mcp_server.rbac import scopes
-from mcp_server.rbac.policy import AuthorizationError, Principal, assert_pre_filter, require_scopes
+from mcp_server.rbac.policy import (
+    AuthorizationError,
+    Principal,
+    assert_pre_filter,
+    require_scopes,
+)
 
 
 def principal(*, granted: tuple[str, ...], tags: tuple[str, ...] = ()) -> Principal:

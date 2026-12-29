@@ -102,7 +102,7 @@ def main() -> int:
             encode(query),
             limit=candidates,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - CLI diagnostic script
         print(f"ERROR  hybrid search: {exc}", file=sys.stderr)
         return 3
 
@@ -147,7 +147,7 @@ def main() -> int:
 
     try:
         answer = _generate(query, chosen, api_key=settings.openai_api_key)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - CLI diagnostic script
         print(f"ERROR  generation: {exc}", file=sys.stderr)
         return 3
 
@@ -167,11 +167,10 @@ def _fetch_chunks(settings, chunk_ids: list[str]) -> list[dict]:
         WHERE dc.chunk_id = ANY(%s)
           AND d.is_deleted = FALSE
     """
-    with postgres_registry.connect(settings) as conn:
-        with conn.cursor() as cur:
-            cur.execute(sql, (chunk_ids,))
-            columns = [desc[0] for desc in cur.description]
-            return [dict(zip(columns, row, strict=True)) for row in cur.fetchall()]
+    with postgres_registry.connect(settings) as conn, conn.cursor() as cur:
+        cur.execute(sql, (chunk_ids,))
+        columns = [desc[0] for desc in cur.description]
+        return [dict(zip(columns, row, strict=True)) for row in cur.fetchall()]
 
 
 def _generate(query: str, retrieved: list[dict], *, api_key: str) -> str:

@@ -160,12 +160,9 @@ def _store_raw(
 
 
 def _spill(data: bytes) -> Path:
-    handle = tempfile.NamedTemporaryFile(delete=False)
-    try:
+    with tempfile.NamedTemporaryFile(delete=False) as handle:
         handle.write(data)
-    finally:
-        handle.close()
-    return Path(handle.name)
+        return Path(handle.name)
 
 
 def _metadata(conn, document_id, prepared: PreparedMessage) -> None:

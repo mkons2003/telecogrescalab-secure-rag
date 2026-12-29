@@ -40,7 +40,7 @@ load_dotenv(REPO_ROOT / ".env")
 from config.settings import get_settings  # noqa: E402
 from ingestion.loading import postgres_registry  # noqa: E402
 from mcp_server.auth.stage_tokens import sign_stage_token  # noqa: E402
-from stage.groups import group_labels, sections_from_groups
+from stage.groups import group_labels, sections_from_groups  # noqa: E402
 from stage.session import Session, seal, unseal  # noqa: E402
 
 logger = logging.getLogger("stage")
@@ -429,13 +429,12 @@ def _named_session(email: str, current_name: str, role: str) -> Session:
 def _profile_photo(email: str) -> str | None:
     settings = get_settings()
     try:
-        with postgres_registry.connect(settings) as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT photo_name FROM stage_profiles WHERE tester_email = %s",
-                    (email,),
-                )
-                row = cur.fetchone()
+        with postgres_registry.connect(settings) as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT photo_name FROM stage_profiles WHERE tester_email = %s",
+                (email,),
+            )
+            row = cur.fetchone()
     except Exception:
         logger.exception("Cannot read the profile photo")
         return None
@@ -452,7 +451,7 @@ def _session_view(session: Session, groups: list[str]) -> dict:
     if probe:
         try:
             home_role = _role_from_groups(groups)
-        except Exception:
+        except Exception:  # noqa: BLE001 - broken group headers should not break /api/me
             home_role = ""
     return {
         "email": session.email,
@@ -911,13 +910,14 @@ def choose_role(body: RoleBody, request: Request) -> JSONResponse:
     if role not in known:
         return JSONResponse({"error": "Aquesta secció no existeix."}, status_code=400)
     chosen = next(item for item in found if item["role_name"] == role)
-    if _section_needs_code(role, sees_all=chosen["sees_all"]):
-        if not _section_code_matches(role, body.code, sees_all=chosen["sees_all"]):
-            label = "junta" if (chosen["sees_all"] or role == "junta") else role
-            return JSONResponse(
-                {"error": f"El codi de {label} no és vàlid."},
-                status_code=403,
-            )
+    if _section_needs_code(role, sees_all=chosen["sees_all"]) and not _section_code_matches(
+        role, body.code, sees_all=chosen["sees_all"]
+    ):
+        label = "junta" if (chosen["sees_all"] or role == "junta") else role
+        return JSONResponse(
+            {"error": f"El codi de {label} no és vàlid."},
+            status_code=403,
+        )
     response = JSONResponse({"role": role, "tags": chosen["allowed_tags"], "sees_all": chosen["sees_all"]})
     _cookie(response, Session(email=session.email, name=session.name, role=role))
     return response

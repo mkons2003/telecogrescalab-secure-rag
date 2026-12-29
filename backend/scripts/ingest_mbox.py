@@ -197,7 +197,7 @@ def _load(prepared, book, settings, model: str, force: bool) -> int:
         for item in prepared.messages:
             try:
                 status = load_message(conn, item, ctx)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - one bad message must not abort the run
                 conn.rollback()
                 failed += 1
                 logger.error("fail  %s: %s", item.message.subject or item.message.message_id, exc)

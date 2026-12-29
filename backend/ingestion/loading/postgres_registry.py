@@ -504,9 +504,15 @@ def ensure_stage_subject(conn, role_key: str) -> None:
     that can read only that tag. Junta already exists.
     """
     key = role_key.strip().casefold()
-    if not key or any(part in {"", "totgresca", "restricted"} for part in key.split("+") if key != "totgresca"):
-        if key != "totgresca":
-            raise ValueError(f"Rol de stage invàlid: {role_key!r}")
+    if key != "totgresca" and (
+        not key
+        or any(
+            part in {"", "totgresca", "restricted"}
+            for part in key.split("+")
+            if key != "totgresca"
+        )
+    ):
+        raise ValueError(f"Rol de stage invàlid: {role_key!r}")
     with conn.cursor() as cur:
         if key == "totgresca":
             _ensure_totgresca_subject(cur)

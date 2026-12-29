@@ -116,8 +116,8 @@ def test_signature_keeps_role_and_drops_the_phone() -> None:
 
 
 def read_mbox_bytes():
-    from pathlib import Path as P
     import tempfile
+    from pathlib import Path as P
 
     directory = P(tempfile.mkdtemp())
     path = directory / "mail.mbox"
