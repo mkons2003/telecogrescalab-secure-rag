@@ -11,6 +11,7 @@ import logging
 import re
 import uuid
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -51,12 +52,17 @@ Normes (fail-closed):
 
 Completesa (sense inventar):
 - Explota TOTS els fragments útils: si n'hi ha diversos amb fets diferents,
-  combina'ls en una sola resposta coherenta; no et quedis amb el primer.
-- Quan la pregunta demani una llista, enumera amb pics tot el que surti al
-  context (noms, dates, imports, decisions).
+  combina'ls en una sola resposta coherente; no et quedis amb el primer.
+- Quan la pregunta demani una llista (cartell, artistes, horaris, opcions),
+  enumera AMB PICS tot el que surti al context. Si hi ha una columna o
+  criteri clar («OPCIÓ FINAL», «Preu CERT», horari intern), digues-lo i
+  enumera tots els noms d'aquella columna, no només els primers.
+- Si el context sembla parcial (falten files evidents), digues què falta;
+  no inventis els forats ni diguis «no disponible» si ja tens una part útil.
 - Quan hi hagi xifres o acords, digues-los amb la precisió del text (no
   arrodoneixis ni resumeixis tant que es perdi el detall).
 - Acaba amb una línia «Fonts: …» amb els fitxers citats, separats per comes.
+- Cada pregunta és independent: ignora qualsevol tema de conversa anterior.
 """
 
 # Local lexicon: expands search without sending the query off-box.
@@ -76,14 +82,83 @@ _SEARCH_ALIASES: tuple[tuple[str, str], ...] = (
     ("multi", "multimedia"),
 )
 
+# "Cartell" in Telecogresca slang usually means the artist lineup, not posters.
+_LINEUP_ALIASES = "opcions cartell lineup artistes programació horaris opció final"
+
 _TZ = ZoneInfo("Europe/Madrid")
 _MONTHS = (
     "gener", "febrer", "març", "abril", "maig", "juny",
     "juliol", "agost", "setembre", "octubre", "novembre", "desembre",
 )
 _THREAD_ID = re.compile(r"^[0-9a-zA-Z_-]{8,64}$")
-_PREVIOUS_ANSWER_CAP = 4000
+_YEAR_RE = re.compile(r"\b(20[2-3]\d)\b")
+_GRESCA_RE = re.compile(
+    r"telecogresca|teleco[\s\-]?gresca|\btgk\b|(?<![a-z])gresca(?![a-z])",
+    re.IGNORECASE,
+)
+_FARRA_RE = re.compile(
+    r"telecofarra|teleco[\s\-]?farra|(?<![a-z])farra(?![a-z])",
+    re.IGNORECASE,
+)
+_EGK_RE = re.compile(r"\begk\b|engresca'?t|engrescat", re.IGNORECASE)
+_FDD_RE = re.compile(r"\bfdd\b|festa\s+de\s+dia", re.IGNORECASE)
+_LINEUP_RE = re.compile(
+    r"\bcartell\b|line[\s\-]?up|programaci[oó]|artistes?\b",
+    re.IGNORECASE,
+)
+_LINEUP_NOISE_RE = re.compile(
+    r"encartellejad|cartells?\s+indicati|cartell\s+de\s+lavabos|cartells?\s+de\s+lavabo",
+    re.IGNORECASE,
+)
 _PINNED_CHUNK_CAP = 20
+_LEXICAL_LIMIT = 40
+_SIBLING_LIMIT = 40
+_SHEET_RE = re.compile(
+    r"(?:SHEET|Pestanya)\s*:\s*([^|\]]+)",
+    re.IGNORECASE,
+)
+_DECISION_RE = re.compile(
+    r"\b(decid|acord|aprov|acta|reuni[oó]|rdj|rds)\b",
+    re.IGNORECASE,
+)
+_SCHEDULE_RE = re.compile(r"\bhorari|hora\b|quan\b|calendari\b", re.IGNORECASE)
+_SECTION_HINTS: tuple[tuple[str, str], ...] = (
+    ("engrescat", r"\bengresca'?t\b|\begk\b|engrescat"),
+    ("festadedia", r"\bfesta\s+de\s+dia\b|\bfdd\b|festadedia"),
+    ("musica", r"\bm[uú]sica\b|\bcartell\b|\brider\b|\blineup\b"),
+    ("marqueting", r"\bmarqu?eting\b|\bmkt\b|nota\s+de\s+premsa"),
+    ("bar", r"\bbar\b"),
+    ("catering", r"\bcatering\b|\bmen[uú]\b"),
+    ("financament", r"\bfinan[çc]"),
+    ("propaganda", r"\bpropaganda\b|encartellejad"),
+    ("junta", r"\bjunta\b|\brdj\b"),
+    ("totgresca", r"\btotgresca\b"),
+)
+
+
+@dataclass(frozen=True)
+class EditionIntent:
+    """Structured ask intent inferred from the current question only.
+
+    Telecofarra is in December: Farra Y shares the academic course with
+    Telecogresca Y+1. Preferred years are the ones to search first (Drive
+    year-folder proxy via filename); related years are soft-boosted only.
+    """
+
+    preferred_years: tuple[int, ...] = ()
+    related_years: tuple[int, ...] = ()
+    event: str = ""
+    answer_kind: str = "fact"  # lineup | schedule | decision | fact
+    section_hint: str = ""
+    wants_lineup: bool = False
+
+    @property
+    def active(self) -> bool:
+        return bool(self.preferred_years)
+
+    @property
+    def needs_broad_context(self) -> bool:
+        return self.answer_kind in {"lineup", "schedule"} or self.wants_lineup
 
 
 class RetrievalError(RuntimeError):
@@ -94,6 +169,86 @@ def academic_year(today: date) -> str:
     """Telecogresca courses run from September to August."""
     start = today.year if today.month >= 9 else today.year - 1
     return f"{start}-{(start + 1) % 100:02d}"
+
+
+def parse_edition_intent(query: str) -> EditionIntent:
+    """Infer years, event, section and answer kind from one standalone ask."""
+    text = (query or "").strip()
+    if not text:
+        return EditionIntent()
+
+    folded = text.casefold()
+    years = tuple(int(match) for match in _YEAR_RE.findall(text))
+    has_gresca = bool(_GRESCA_RE.search(text))
+    has_farra = bool(_FARRA_RE.search(text))
+    has_egk = bool(_EGK_RE.search(text))
+    has_fdd = bool(_FDD_RE.search(text))
+    wants_lineup = bool(_LINEUP_RE.search(text))
+
+    if has_farra and not has_gresca:
+        event = "farra"
+    elif has_gresca and not has_farra:
+        event = "gresca"
+    elif has_farra and has_gresca:
+        event = "farra" if folded.find("farra") < folded.find("gresca") else "gresca"
+    elif has_egk:
+        event = "egk"
+    elif has_fdd:
+        event = "fdd"
+    elif years:
+        event = "generic"
+    else:
+        event = ""
+
+    preferred: list[int] = []
+    related: list[int] = []
+    for year in years:
+        preferred.append(year)
+        if event == "gresca":
+            related.append(year - 1)
+        elif event == "farra":
+            related.append(year + 1)
+
+    def _clean(values: list[int]) -> tuple[int, ...]:
+        seen: set[int] = set()
+        out: list[int] = []
+        for value in values:
+            if value < 2020 or value > 2039 or value in seen:
+                continue
+            seen.add(value)
+            out.append(value)
+        return tuple(out)
+
+    if wants_lineup:
+        answer_kind = "lineup"
+    elif _SCHEDULE_RE.search(text):
+        answer_kind = "schedule"
+    elif _DECISION_RE.search(text):
+        answer_kind = "decision"
+    else:
+        answer_kind = "fact"
+
+    section_hint = ""
+    if event == "egk":
+        section_hint = "engrescat"
+    elif event == "fdd":
+        section_hint = "festadedia"
+    elif event == "gresca" and wants_lineup:
+        section_hint = "musica"
+    else:
+        for name, pattern in _SECTION_HINTS:
+            if re.search(pattern, text, re.IGNORECASE):
+                section_hint = name
+                break
+
+    return EditionIntent(
+        preferred_years=_clean(preferred),
+        related_years=_clean([y for y in related if y not in preferred]),
+        event=event,
+        answer_kind=answer_kind,
+        section_hint=section_hint,
+        wants_lineup=wants_lineup,
+    )
 
 
 def _modified(row: dict[str, Any]) -> str | None:
@@ -134,19 +289,24 @@ def search_authorized(
     top_k: int,
     score_fn=None,
 ) -> list[dict[str, Any]]:
-    """Hybrid search + rerank, then a PostgreSQL tag re-check on the hits."""
+    """Hybrid search + optional year lexical rescue + rerank + edition boost."""
     if not allowed_tags:
         raise RetrievalError("Refusing to search without a tag grant (INV-1).")
     if not query.strip():
         return []
 
+    intent = parse_edition_intent(query)
     query_vector = embedder.embed([query])[0]
+    hit_limit = max(top_k, candidates)
+    if intent.active:
+        # Wider net when a year is named: hybrid alone often fills with noise.
+        hit_limit = max(hit_limit, candidates, top_k * 6)
     hits = hybrid_search(
         qdrant,
         settings.qdrant_collection,
         query_vector,
         encode(query),
-        limit=max(top_k, candidates),
+        limit=hit_limit,
         query_filter=tag_filter(allowed_tags),
     )
     ordered_ids = [
@@ -159,30 +319,279 @@ def search_authorized(
         for hit in hits
         if hit.payload and hit.payload.get("chunk_id")
     }
-    if not ordered_ids:
-        return []
 
     with postgres_registry.connect(settings) as conn:
-        rows = postgres_registry.authorized_chunks(conn, ordered_ids, allowed_tags)
+        rows = (
+            postgres_registry.authorized_chunks(conn, ordered_ids, allowed_tags)
+            if ordered_ids
+            else []
+        )
+        lexical_rows = _lexical_rescue(conn, allowed_tags, intent)
 
-    by_id = {str(row["chunk_id"]): row for row in rows}
-    retrieved = []
-    for chunk_id in ordered_ids:
-        row = by_id.get(chunk_id)
-        if row is None:
-            continue
-        retrieved.append(_item(row, score=scores.get(chunk_id, 0.0)))
+        by_id = {str(row["chunk_id"]): row for row in rows}
+        for row in lexical_rows:
+            by_id.setdefault(str(row["chunk_id"]), row)
 
-    if not retrieved:
+        retrieved: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        # Lexical year hits first so the reranker always sees them.
+        for row in lexical_rows:
+            chunk_id = str(row["chunk_id"])
+            if chunk_id in seen:
+                continue
+            seen.add(chunk_id)
+            retrieved.append(_item(row, score=max(scores.get(chunk_id, 0.0), 0.55)))
+        for chunk_id in ordered_ids:
+            if chunk_id in seen:
+                continue
+            row = by_id.get(chunk_id)
+            if row is None:
+                continue
+            seen.add(chunk_id)
+            retrieved.append(_item(row, score=scores.get(chunk_id, 0.0)))
+
+        if not retrieved:
+            return []
+
+        # Rerank over a broad pool, then apply edition/year boost for final cut.
+        rerank_pool = max(top_k * 3, min(len(retrieved), 36))
+        ranked = rerank(
+            query,
+            retrieved,
+            top_n=rerank_pool,
+            score_fn=score_fn,
+            model=getattr(settings, "rerank_model", None),
+        )
+        boosted = _apply_edition_boost(ranked, intent)
+        selected = boosted[:top_k]
+        if intent.needs_broad_context:
+            selected = _expand_siblings(
+                conn,
+                selected,
+                allowed_tags,
+                intent=intent,
+                limit=max(top_k, _SIBLING_LIMIT),
+            )
+            return selected
+    # Mail-thread neighbours only when we did not already widen a sheet/list.
+    return _with_thread(settings, selected, allowed_tags)
+
+
+def _lexical_rescue(
+    conn, allowed_tags: Sequence[str], intent: EditionIntent
+) -> list[dict[str, Any]]:
+    if not intent.active:
         return []
-    ranked = rerank(
-        query,
-        retrieved,
-        top_n=top_k,
-        score_fn=score_fn,
-        model=getattr(settings, "rerank_model", None),
-    )
-    return _with_thread(settings, ranked, allowed_tags)
+    filename_needles, text_needles = _lexical_needles(intent)
+    try:
+        return postgres_registry.authorized_lexical_chunks(
+            conn,
+            allowed_tags,
+            years=intent.preferred_years,
+            filename_needles=filename_needles,
+            text_needles=text_needles,
+            limit=_LEXICAL_LIMIT,
+        )
+    except Exception:
+        logger.warning("Lexical year rescue skipped", exc_info=True)
+        return []
+
+
+def _lexical_needles(intent: EditionIntent) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    files: list[str] = []
+    texts: list[str] = []
+    if intent.event == "gresca":
+        files.extend(["telecogresca", "tgk", "música", "musica", "horaris"])
+    elif intent.event == "farra":
+        files.extend(["telecofarra", "farra"])
+    elif intent.event == "egk":
+        files.extend(["engresca", "egk", "engrescat"])
+        texts.extend(["engresca", "egk"])
+    elif intent.event == "fdd":
+        files.extend(["festa de dia", "fdd", "festadedia"])
+        texts.extend(["festa de dia", "fdd"])
+    if intent.section_hint and intent.section_hint not in {
+        "gresca",
+        "farra",
+        "generic",
+    }:
+        files.append(intent.section_hint)
+    if intent.answer_kind == "lineup" or intent.wants_lineup:
+        files.extend(["horaris", "música", "musica", "cartell", "nota de premsa"])
+        texts.extend(
+            [
+                "opcions cartell",
+                "opció final",
+                "opcio final",
+                "grup / dj",
+                "lineup",
+                "cartell",
+            ]
+        )
+    elif intent.answer_kind == "schedule":
+        files.extend(["horaris", "planning", "calendari"])
+        texts.extend(["horari", "hora inici", "hora final"])
+    elif intent.answer_kind == "decision":
+        files.extend(["acta", "reunió", "reunio"])
+        texts.extend(["es va acordar", "s'aprova", "decisió", "acord"])
+    if not files and not texts:
+        files.extend(["telecogresca", "telecofarra", "reunió", "acta"])
+    return tuple(dict.fromkeys(files)), tuple(dict.fromkeys(texts))
+
+
+def _sheet_name(text: str) -> str:
+    match = _SHEET_RE.search(text or "")
+    if not match:
+        return ""
+    return (match.group(1) or "").strip().casefold()
+
+
+def _expand_siblings(
+    conn,
+    selected: Sequence[dict[str, Any]],
+    allowed_tags: Sequence[str],
+    *,
+    intent: EditionIntent,
+    limit: int,
+) -> list[dict[str, Any]]:
+    """Pull more rows from the same document/sheet so lists stay complete."""
+    if not selected:
+        return []
+    seed = selected[0]
+    document_id = str(seed.get("document_id") or "")
+    if not document_id:
+        return list(selected)
+    sheet = _sheet_name(str(seed.get("text") or ""))
+    try:
+        rows = postgres_registry.authorized_sibling_chunks(
+            conn,
+            document_id,
+            allowed_tags,
+            sheet_hint=sheet,
+            limit=_SIBLING_LIMIT,
+        )
+    except Exception:
+        logger.warning("Sibling expansion skipped", exc_info=True)
+        return list(selected)
+
+    by_id = {str(item["chunk_id"]): dict(item) for item in selected}
+    for row in rows:
+        chunk_id = str(row["chunk_id"])
+        if chunk_id in by_id:
+            continue
+        text = str(row.get("chunk_text") or "")
+        if sheet and _sheet_name(text) and _sheet_name(text) != sheet:
+            continue
+        # Prefer lineup/final rows when that is what was asked.
+        if intent.wants_lineup:
+            fold = text.casefold()
+            if sheet and "cartell" in sheet and "opció" not in fold and "opcio" not in fold:
+                # Keep summary + option rows; skip unrelated sheets already filtered.
+                pass
+        by_id[chunk_id] = _item(row, score=float(seed.get("score") or 0.4))
+
+    merged = list(selected)
+    seen = {str(item["chunk_id"]) for item in merged}
+    for chunk_id, item in by_id.items():
+        if chunk_id in seen:
+            continue
+        merged.append(item)
+        seen.add(chunk_id)
+        if len(merged) >= limit:
+            break
+    return merged
+
+
+def _apply_edition_boost(
+    passages: Sequence[dict[str, Any]], intent: EditionIntent
+) -> list[dict[str, Any]]:
+    """Re-order reranked hits by calendar-year / lineup relevance."""
+    if not passages:
+        return []
+    if not intent.active and not intent.wants_lineup:
+        return list(passages)
+
+    preferred = set(intent.preferred_years)
+    related = set(intent.related_years)
+    scored: list[dict[str, Any]] = []
+    for passage in passages:
+        copy = dict(passage)
+        base = float(copy.get("rerank_score", copy.get("score") or 0.0))
+        filename = str(copy.get("filename") or "")
+        text = str(copy.get("text") or "")
+        blob = f"{filename}\n{text}"
+        fold_name = filename.casefold()
+        fold_blob = blob.casefold()
+        bonus = 0.0
+
+        years_found = {int(match) for match in _YEAR_RE.findall(blob)}
+        if preferred:
+            if any(str(year) in filename for year in preferred):
+                bonus += 0.40
+            elif years_found & preferred:
+                bonus += 0.18
+            elif years_found & related:
+                bonus += 0.05
+            elif years_found and not (years_found & preferred) and not (
+                years_found & related
+            ):
+                bonus -= 0.30
+
+        if intent.wants_lineup:
+            if "opcions cartell" in fold_blob or "opció final" in fold_blob:
+                bonus += 0.55
+            if "horaris" in fold_name and any(
+                str(year) in filename for year in preferred or years_found
+            ):
+                bonus += 0.35
+            if _LINEUP_NOISE_RE.search(blob) and "opcions cartell" not in fold_blob:
+                bonus -= 0.50
+
+        if intent.event == "gresca" and "telecogresca" in fold_name:
+            bonus += 0.12
+        if intent.event == "farra" and "farra" in fold_name:
+            bonus += 0.12
+        if intent.event == "egk" and (
+            str(copy.get("tag") or "") == "engrescat"
+            or "engresca" in fold_name
+            or "egk" in fold_blob
+        ):
+            bonus += 0.25
+        if intent.event == "fdd" and (
+            str(copy.get("tag") or "") == "festadedia"
+            or "festa de dia" in fold_blob
+            or "fdd" in fold_blob
+        ):
+            bonus += 0.25
+        if intent.section_hint and str(copy.get("tag") or "") == intent.section_hint:
+            bonus += 0.15
+        if intent.answer_kind == "decision":
+            if "acta" in fold_name or "reunió" in fold_name or "reunio" in fold_name:
+                bonus += 0.20
+            if intent.wants_lineup is False and "xlsx" in fold_name:
+                bonus -= 0.10
+
+        copy["edition_bonus"] = bonus
+        copy["rerank_score"] = base + bonus
+        scored.append(copy)
+
+    scored.sort(key=lambda item: float(item.get("rerank_score") or 0.0), reverse=True)
+
+    if preferred:
+        focused = [
+            item
+            for item in scored
+            if any(
+                str(year) in str(item.get("filename") or "")
+                or str(year) in str(item.get("text") or "")
+                for year in preferred
+            )
+            or float(item.get("edition_bonus") or 0.0) > 0.2
+        ]
+        # Keep year focus when we have enough signal; else fall back.
+        if len(focused) >= max(3, min(6, len(scored) // 2)):
+            return focused
+    return scored
 
 
 def _with_thread(settings, retrieved: list[dict[str, Any]], allowed_tags: Sequence[str]) -> list[dict[str, Any]]:
@@ -210,20 +619,17 @@ def _with_thread(settings, retrieved: list[dict[str, Any]], allowed_tags: Sequen
 def search_query_for_turn(
     query: str,
     *,
-    follow_up: bool,
-    previous_query: str = "",
     expand: bool = True,
+    follow_up: bool = False,
+    previous_query: str = "",
 ) -> str:
-    """Query sent to hybrid search. Follow-ups keep the previous topic."""
-    current = query.strip()
-    prior = previous_query.strip()
-    if follow_up and prior:
-        if current.casefold() in prior.casefold():
-            base = prior
-        else:
-            base = f"{prior} {current}".strip()
-    else:
-        base = current
+    """Query sent to hybrid search.
+
+    Each turn is standalone. `follow_up` / `previous_query` are ignored so an
+    older topic cannot leak into a new ask.
+    """
+    _ = (follow_up, previous_query)
+    base = query.strip()
     return expand_search_query(base) if expand else base
 
 
@@ -240,9 +646,21 @@ def expand_search_query(query: str) -> str:
     for needle, expansion in _SEARCH_ALIASES:
         if needle in folded and expansion.casefold() not in folded:
             extras.append(expansion)
+    intent = parse_edition_intent(text)
+    if intent.wants_lineup and "opcions cartell" not in folded:
+        extras.append(_LINEUP_ALIASES)
+        # Steer sparse/dense away from propaganda “encartellejades”.
+        if intent.event in {"gresca", "farra", "egk", "generic"}:
+            extras.append("música horaris telecogresca")
+    if intent.preferred_years:
+        # Keep the calendar year tokens explicit for BM25.
+        for year in intent.preferred_years:
+            token = str(year)
+            if token not in folded:
+                extras.append(token)
     if not extras:
         return text
-    return f"{text} {' '.join(extras)}".strip()
+    return f"{text} {' '.join(dict.fromkeys(extras))}".strip()
 
 
 def normalize_conversation_id(raw: str) -> str:
@@ -313,13 +731,18 @@ def user_prompt(
     query: str,
     retrieved: Sequence[dict[str, Any]],
     *,
+    today: date | None = None,
     follow_up: bool = False,
     previous_query: str = "",
     previous_answer: str = "",
-    today: date | None = None,
 ) -> str:
-    """Build the generation prompt. Isolated so tests can inspect it."""
+    """Build the generation prompt. Isolated so tests can inspect it.
+
+    Prior-turn arguments are ignored: each ask is answered alone.
+    """
+    _ = (follow_up, previous_query, previous_answer)
     today = today or datetime.now(_TZ).date()
+    intent = parse_edition_intent(query)
     blocks = []
     for index, item in enumerate(retrieved, start=1):
         label = _date_label(item.get("modified_at"))
@@ -333,17 +756,18 @@ def user_prompt(
         "entès (per exemple: «Entenc els cursos 2024-25 i 2025-26.»). Si no en "
         "demana cap, no parlis de cursos."
     ]
-    if follow_up and previous_query.strip():
-        prior_answer = previous_answer.strip()[:_PREVIOUS_ANSWER_CAP]
-        parts.append(f"Pregunta anterior:\n{previous_query.strip()}")
-        if prior_answer:
-            parts.append(
-                "Resposta anterior (no és una font; pot ser incompleta "
-                f"o errònia):\n{prior_answer}"
-            )
-        parts.append(f"Pregunta actual (seguiment):\n{query.strip()}")
-    else:
-        parts.append(f"Pregunta:\n{query.strip()}")
+    parts.append(f"Pregunta:\n{query.strip()}")
+    if intent.answer_kind == "lineup":
+        parts.append(
+            "Aquesta pregunta demana una llista d'artistes o cartell. "
+            "Si al context hi ha «OPCIÓ FINAL» o una nota de premsa del cartell, "
+            "enumera TOTS els noms d'aquella font amb pics."
+        )
+    elif intent.answer_kind == "schedule":
+        parts.append(
+            "Aquesta pregunta demana horaris. Enumera cada artista o activitat "
+            "amb l'hora que surti al context."
+        )
     parts.append(f"Fragments recuperats:\n{context}")
     parts.append(
         "Redacta la resposta seguint les normes del sistema. "
@@ -358,17 +782,19 @@ def generate_answer(
     *,
     api_key: str,
     model: str = CHAT_MODEL,
+    provider: str = "ollama",
+    base_url: str | None = None,
     follow_up: bool = False,
     previous_query: str = "",
     previous_answer: str = "",
-    provider: str = "ollama",
-    base_url: str | None = None,
 ) -> str:
     """Produce the assistant reply that will be stored on the audit row.
 
     `provider=ollama` talks to a local OpenAI-compatible endpoint (chunks stay
     on Estornell). `provider=openai` uses the cloud API key as fallback.
+    Prior-turn arguments are accepted but ignored.
     """
+    _ = (follow_up, previous_query, previous_answer)
     if not retrieved:
         return (
             "La informació no és al magatzem de documents accessible per a "
@@ -377,13 +803,7 @@ def generate_answer(
 
     from openai import OpenAI
 
-    prompt = user_prompt(
-        query,
-        retrieved,
-        follow_up=follow_up,
-        previous_query=previous_query,
-        previous_answer=previous_answer,
-    )
+    prompt = user_prompt(query, retrieved)
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": prompt},

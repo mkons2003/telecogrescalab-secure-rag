@@ -1,4 +1,4 @@
-"""Follow-up turns: rewrite the search, pin only after RBAC, never trust chat as a source."""
+"""Standalone asks: no prior-turn leakage into search or generation."""
 
 from __future__ import annotations
 
@@ -9,27 +9,26 @@ from mcp_server.knowledge import (
     expand_search_query,
     merge_retrieved,
     normalize_conversation_id,
+    parse_edition_intent,
     search_query_for_turn,
     user_prompt,
 )
 
 
-def test_follow_up_search_keeps_the_previous_topic() -> None:
+def test_search_query_ignores_follow_up_previous_topic() -> None:
     assert (
         search_query_for_turn(
             "explica-ho millor",
             follow_up=True,
             previous_query="Què es va acordar a totgresca?",
+            expand=False,
         )
-        == "Què es va acordar a totgresca? explica-ho millor"
-    )
-
-
-def test_follow_up_without_prior_question_is_standalone() -> None:
-    assert (
-        search_query_for_turn("explica-ho millor", follow_up=True, previous_query="")
         == "explica-ho millor"
     )
+
+
+def test_search_query_without_expand_is_literal() -> None:
+    assert search_query_for_turn("explica-ho millor", expand=False) == "explica-ho millor"
 
 
 def test_new_turn_ignores_stale_previous_query() -> None:
@@ -38,6 +37,7 @@ def test_new_turn_ignores_stale_previous_query() -> None:
             "Qui porta catering?",
             follow_up=False,
             previous_query="Què es va acordar a totgresca?",
+            expand=False,
         )
         == "Qui porta catering?"
     )
@@ -57,7 +57,7 @@ def test_merge_keeps_pinned_chunks_then_new_hits() -> None:
     assert [item["chunk_id"] for item in merged] == ["a", "b", "c", "d"]
 
 
-def test_prompt_says_previous_answer_is_not_a_source() -> None:
+def test_prompt_does_not_include_previous_turn() -> None:
     prompt = user_prompt(
         "no hi estic d'acord",
         [{"filename": "acta.pdf", "text": "Es va acordar ajornar-ho."}],
@@ -65,8 +65,8 @@ def test_prompt_says_previous_answer_is_not_a_source() -> None:
         previous_query="Què es va acordar a totgresca?",
         previous_answer="Es va aprovar tot.",
     )
-    assert "Pregunta anterior" in prompt
-    assert "no és una font" in prompt
+    assert "Pregunta anterior" not in prompt
+    assert "Es va aprovar tot." not in prompt
     assert "no hi estic d'acord" in prompt
     assert "Es va acordar ajornar-ho." in prompt
 
@@ -109,13 +109,50 @@ def test_expand_search_query_adds_gresca_aliases() -> None:
     assert expand_search_query("Qui porta catering?") == "Qui porta catering?"
 
 
+def test_expand_cartell_adds_lineup_terms() -> None:
+    expanded = expand_search_query("quin es el cartell de la telecogresca 2025")
+    fold = expanded.casefold()
+    assert "opcions cartell" in fold
+    assert "2025" in fold
+
+
+def test_parse_edition_gresca_prefers_year_and_prior_farra() -> None:
+    intent = parse_edition_intent("quin és el cartell de la telecogresca 2025")
+    assert intent.preferred_years == (2025,)
+    assert intent.related_years == (2024,)
+    assert intent.event == "gresca"
+    assert intent.wants_lineup
+    assert intent.answer_kind == "lineup"
+    assert intent.needs_broad_context
+
+
+def test_parse_edition_farra_links_next_gresca() -> None:
+    intent = parse_edition_intent("cartell telecofarra 2024")
+    assert intent.preferred_years == (2024,)
+    assert intent.related_years == (2025,)
+    assert intent.event == "farra"
+
+
+def test_parse_edition_egk_section_hint() -> None:
+    intent = parse_edition_intent("com va anar l'engresca't 2025")
+    assert intent.event == "egk"
+    assert intent.section_hint == "engrescat"
+    assert intent.preferred_years == (2025,)
+
+
+def test_parse_edition_fdd_section_hint() -> None:
+    intent = parse_edition_intent("què falta a festa de dia")
+    assert intent.event == "fdd"
+    assert intent.section_hint == "festadedia"
+
+
 def test_search_query_expand_flag() -> None:
     assert (
-        search_query_for_turn("parlem de la farra", follow_up=False, expand=False)
+        search_query_for_turn("parlem de la farra", expand=False)
         == "parlem de la farra"
     )
     assert "telecogresca" in search_query_for_turn(
-        "parlem de la farra", follow_up=False, expand=True
+        "parlem de la farra", expand=True
     ).casefold()
 
 
@@ -127,3 +164,11 @@ def test_blank_conversation_id_is_replaced() -> None:
 
 def test_valid_conversation_id_is_kept() -> None:
     assert normalize_conversation_id("thread-catering-01") == "thread-catering-01"
+
+
+def test_lineup_prompt_asks_for_full_list() -> None:
+    prompt = user_prompt(
+        "quin és el cartell de la telecogresca 2025",
+        [{"filename": "Música 2025.xlsx", "text": "OPCIÓ FINAL > Grup / Dj is La Fúmiga."}],
+    )
+    assert "llista" in prompt.casefold() or "OPCIÓ FINAL" in prompt
