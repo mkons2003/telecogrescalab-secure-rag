@@ -577,7 +577,7 @@ function route() {
   if (location.hash === "#perfil") return profilePage();
   if (location.hash === "#classificacio") return rankingPage();
   if (location.hash === "#xats") return messenger();
-  if (!config.auth_proxy && !me.role) return roles();
+  if (!me.role && (!config.auth_proxy || config.allow_section_pick)) return roles();
   return chat();
 }
 
@@ -638,8 +638,10 @@ function login() {
   app.replaceChildren(
     el("div", { class: "welcome" },
       el("div", {},
-        el("h1", {}, "Prova l'assistent i digues si s'equivoca"),
-        el("p", { class: "lead" }, "Pregunta-li coses del Drive de la Telecogresca com si fossis d'una secció, i avisa'ns quan respongui malament o ensenyi un document que no toca."),
+        el("h1", {}, config.trial_ended ? "La prova ja ha acabat" : "Prova l'assistent i digues si s'equivoca"),
+        el("p", { class: "lead" }, config.trial_ended
+          ? "Moltes gràcies per provar-ho. De moment no es faran més proves."
+          : "Pregunta-li coses del Drive de la Telecogresca com si fossis d'una secció, i avisa'ns quan respongui malament o ensenyi un document que no toca."),
         el("ul", {},
           el("li", {}, icon("folders"), config.auth_proxy
             ? "Les preguntes van sobre les teves seccions i totgresca."
@@ -740,7 +742,11 @@ function computeStanding(all) {
 
 function standingText() {
   const row = standing && standing.row;
-  if (!row || row.points <= 0) return { big: "Encara no tens punts", sub: "Fes la primera pregunta i entres a la classificació." };
+  if (!row || row.points <= 0) {
+    return config.points_frozen
+      ? { big: "La prova ja ha acabat", sub: "Els punts queden congelats." }
+      : { big: "Encara no tens punts", sub: "Fes la primera pregunta i entres a la classificació." };
+  }
   const big = ["Vas ", el("b", {}, ordinal(row.place)), " amb " + plural(row.points, "punt", "punts")];
   if (row.place === 1) return { big, sub: "Ara mateix t'emportes 3 llaunes. Que no t'atrapin." };
   const climb = standing.gap ? "Et falten " + plural(standing.gap, "punt", "punts") + " per pujar un lloc." : "";
@@ -765,6 +771,7 @@ function miniContent() {
 }
 
 function showPoints(points) {
+  if (config.points_frozen) return;
   const node = el("div", { class: "points-pop" }, "+" + plural(points, "punt", "punts"));
   document.body.append(node);
   setTimeout(() => node.remove(), 1900);
@@ -782,7 +789,9 @@ async function rankingPage() {
   const mine = standing && standing.row;
   app.replaceChildren(
     el("h1", {}, "Classificació"),
-    el("p", { class: "lead" }, "Qui més pregunta i més errors troba, guanya. El premi es paga en llaunes d'Estrella."),
+    el("p", { class: "lead" }, config.points_frozen
+      ? "La prova ja ha acabat. Moltes gràcies per provar-ho. Els punts queden congelats i ja no se'n sumen més."
+      : "Qui més pregunta i més errors troba, guanya. El premi es paga en llaunes d'Estrella."),
     el("div", { class: "standing" },
       mine ? face(mine) : el("div", { class: "face-fallback" }, initial(me.name)),
       el("div", {},
@@ -802,7 +811,9 @@ async function rankingPage() {
       el("section", { class: "panel" },
         el("h2", {}, "Premis"),
         prize(1), prize(2), prize(3),
-        el("p", { class: "note small" }, "Es reparteixen quan s'acabi la prova, segons aquesta classificació.")
+        el("p", { class: "note small" }, config.points_frozen
+          ? "La prova s'ha acabat. Aquesta és la classificació final provisional, amb els punts congelats."
+          : "Es reparteixen quan s'acabi la prova, segons aquesta classificació.")
       )
     ),
     podium(scored),
@@ -867,13 +878,20 @@ async function roles() {
     app.replaceChildren(el("div", { class: "error" }, err.message));
     return;
   }
+  const lead = config.allow_section_pick && config.auth_proxy
+    ? "Tria la teva secció (els grups de Google no estan actius ara). Junta demana codi. Pots canviar-la després."
+    : "Tothom pot provar qualsevol secció i canviar-la quan vulgui. L'assistent només hauria de fer servir els documents d'aquella secció. Si en veus un d'una altra, has trobat una fuga.";
   app.replaceChildren(
     el("h1", {}, "Amb quina secció preguntes?"),
-    el("p", { class: "lead" }, "Tothom pot provar qualsevol secció i canviar-la quan vulgui. L'assistent només hauria de fer servir els documents d'aquella secció. Si en veus un d'una altra, has trobat una fuga."),
+    el("p", { class: "lead" }, lead),
     el("div", { class: "roles" }, data.roles.map(role =>
-      el("button", { class: "role" + (role.sees_all ? " sees" : ""), onclick: () => pick(role) },
+      el("button", { class: "role" + (role.sees_all || role.needs_code ? " sees" : ""), onclick: () => pick(role) },
         el("strong", {}, role.role_name),
-        el("small", {}, role.sees_all ? "Veu totes les seccions. Cal el codi." : "Veu: " + (role.allowed_tags || []).join(", "))
+        el("small", {}, role.sees_all
+          ? "Veu totes les seccions. Cal el codi."
+          : (role.needs_code
+            ? ("Veu: " + (role.allowed_tags || []).join(", ") + ". Cal el codi.")
+            : ("Veu: " + (role.allowed_tags || []).join(", "))))
       )
     ))
   );
@@ -881,8 +899,8 @@ async function roles() {
 
 async function pick(role) {
   let code = "";
-  if (role.sees_all) {
-    code = await askJuntaCode();
+  if (role.sees_all || role.needs_code) {
+    code = await askSectionCode(role.role_name);
     if (code == null) return;
   }
   try {
@@ -893,22 +911,27 @@ async function pick(role) {
     return;
   }
   me.role = role.role_name;
+  me.sees_all = !!role.sees_all || role.role_name === "junta";
+  me.sections = me.sees_all || role.role_name === "totgresca"
+    ? []
+    : (role.role_name || "").split("+").filter(Boolean);
   thread = [];
   chatView = null;
   if (location.hash) location.hash = "";
   else chat();
 }
 
-function askJuntaCode() {
+function askSectionCode(roleName) {
+  const label = roleName || "secció";
   app.querySelector("form.code")?.remove();
   return new Promise((resolve) => {
-    const input = el("input", { placeholder: "Codi de junta", autocomplete: "off" });
+    const input = el("input", { placeholder: "Codi de " + label, autocomplete: "off" });
     const box = el("form", { class: "code panel", onsubmit: (event) => {
       event.preventDefault();
       box.remove();
       resolve(input.value);
     }},
-      el("strong", {}, "Escriu el codi de junta"),
+      el("strong", {}, "Escriu el codi de " + label),
       input,
       el("div", { class: "row" },
         el("button", { class: "primary", type: "submit" }, "Continua"),
@@ -933,6 +956,9 @@ function scopeNote() {
   if (names.length) return "";
   const received = (me.groups || []).join(", ");
   if (received) return "Els teus grups (" + received + ") no coincideixen amb cap secció carregada.";
+  if (config.allow_section_pick) {
+    return "Els grups de Google no estan disponibles ara: tria la teva secció amb «Canvia de secció».";
+  }
   return "Google no ha enviat cap grup. Surti i torna a entrar.";
 }
 
@@ -1011,12 +1037,29 @@ async function applyProbeRole(role) {
 }
 
 function buildChat() {
+  const paused = !!config.ask_paused;
+  const pauseMsg = config.ask_paused_message
+    || (config.trial_ended
+      ? "La prova ja ha acabat. Moltes gràcies per provar-ho. De moment no es faran més proves."
+      : "estic en arreglant unes cosetes, més tard seguiu preguntant porfa❤️");
   const log = el("div", { id: "log" }, emptyHint());
-  const box = el("textarea", { placeholder: "Pregunta sobre " + scopeLine() + "…", rows: "2" });
-  const send = el("button", { class: "primary", type: "submit" }, icon("send"), "Pregunta");
+  const box = el("textarea", {
+    placeholder: paused ? pauseMsg : ("Pregunta sobre " + scopeLine() + "…"),
+    rows: "2",
+    disabled: paused ? true : undefined,
+  });
+  const send = el("button", {
+    class: "primary",
+    type: "submit",
+    disabled: paused ? true : undefined,
+  }, icon("send"), "Pregunta");
+  const canPick = !config.auth_proxy || !!config.allow_section_pick;
   const form = el("form", { class: "ask", onsubmit: (event) => submit(event, box, send, log) },
+    paused ? el("div", { class: config.trial_ended ? "thanks" : "error", style: "margin-bottom:0.75rem" }, pauseMsg) : null,
     el("div", { class: "row" }, box, send),
-    el("div", { class: "hint" }, "Enter per enviar, Maj+Enter per saltar de línia.")
+    el("div", { class: "hint" }, paused
+      ? (config.trial_ended ? "La classificació queda congelada." : "Les preguntes estan pausades una estona.")
+      : "Enter per enviar, Maj+Enter per saltar de línia.")
   );
   box.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); form.requestSubmit(); }
@@ -1035,13 +1078,17 @@ function buildChat() {
       el("p", { class: "note small" }, "Si una resposta cita un document d'una altra secció, marca-la com a fuga. És el que més ens importa."),
       el("div", { class: "actions" },
         el("button", { onclick: () => { thread = []; log.replaceChildren(emptyHint()); box.focus(); } }, icon("plus"), "Fil nou"),
-        config.auth_proxy ? null : el("button", { onclick: () => { me.role = ""; chatView = null; roles(); } }, icon("shuffle"), "Canvia de secció")
+        canPick
+          ? el("button", { onclick: () => { me.role = ""; chatView = null; roles(); } }, icon("shuffle"), "Canvia de secció")
+          : null
       ),
       el("div", { class: "panel mini", "data-mini": "1" }, ...miniContent())
     ),
     el("section", { class: "chatcol" },
       el("h2", { class: "hello" }, "Hola, " + (me.name || "kapo") + "."),
-      log, form)
+      log,
+      form
+    )
   );
   view.dataset.role = me.role;
   view.dataset.probe = me.probe_role || "";
@@ -1059,7 +1106,7 @@ async function chat() {
     chatView = buildChat();
   }
   app.replaceChildren(chatView);
-  chatView.querySelector("textarea").focus();
+  chatView.querySelector("textarea")?.focus();
   paintIcons();
 }
 
@@ -1252,7 +1299,7 @@ async function sendTalk(event, box, send) {
 }
 
 function emptyHint() {
-  return el("p", { class: "note empty-hint" }, "Encara no hi ha preguntes en aquest fil. Les següents preguntes tenen en compte les anteriors fins que facis un fil nou.");
+  return el("p", { class: "note empty-hint" }, "Encara no hi ha preguntes en aquest fil. Cada pregunta es cerca sola.");
 }
 
 function profilePage() {
@@ -1313,6 +1360,12 @@ function profilePage() {
 
 async function submit(event, box, send, log) {
   event.preventDefault();
+  if (config.ask_paused) {
+    alert(config.ask_paused_message || (config.trial_ended
+      ? "La prova ja ha acabat. Moltes gràcies per provar-ho. De moment no es faran més proves."
+      : "estic en arreglant unes cosetes, més tard seguiu preguntant porfa❤️"));
+    return;
+  }
   const query = box.value.trim();
   if (!query) return;
   const previous = thread.at(-1);
@@ -1325,20 +1378,22 @@ async function submit(event, box, send, log) {
   log.append(pending);
   pending.scrollIntoView({ block: "end", behavior: "smooth" });
   try {
+    // Each ask is standalone: UI may keep a chat log, but search/generation
+    // must not inherit the previous question, answer, or chunk ids.
     const data = await api("/api/ask", { method: "POST", body: JSON.stringify({
       query,
-      follow_up: Boolean(previous),
+      follow_up: false,
       conversation_id: previous?.conversation_id || "",
       conversation_turn: turn,
-      previous_query: previous?.query || "",
-      previous_answer: previous?.answer || "",
-      previous_chunk_ids: previous?.chunk_ids || [],
+      previous_query: "",
+      previous_answer: "",
+      previous_chunk_ids: [],
     })});
     thread.push({
       query,
       answer: data.answer || "",
       conversation_id: data.conversation_id || "",
-      chunk_ids: (data.chunks || []).map(chunk => chunk.chunk_id).filter(Boolean),
+      chunk_ids: [],
     });
     pending.replaceWith(answerBubble(data));
     if (data.audit_id) showPoints(1);
@@ -1409,6 +1464,9 @@ async function openDocument(documentId, filename, hitIds, auditId) {
 }
 
 function incidentBox(context) {
+  if (config.points_frozen) {
+    return el("p", { class: "note" }, "La prova ja ha acabat. Les incidències ja no sumen punts.");
+  }
   const kind = el("select", {},
     el("option", { value: "dni" }, "He vist un DNI o una dada personal"),
     el("option", { value: "leak" }, "He vist informació que aquesta secció no hauria de veure"),
@@ -1440,6 +1498,9 @@ function incidentBox(context) {
 }
 
 function feedbackBox(auditId) {
+  if (config.points_frozen) {
+    return el("p", { class: "note" }, "La prova ja ha acabat. Les valoracions ja no sumen punts.");
+  }
   const box = el("div", {});
   const buttons = el("div", { class: "feedback" });
   const comment = el("textarea", { placeholder: "Opcional. Si és incorrecta, què havia de dir? Si és una fuga, quin document has vist?" });
@@ -1476,12 +1537,12 @@ async function reviewBoot() {
   who.replaceChildren();
   try {
     const data = await api("/api/incidents");
-    return renderIncidents(data.incidents || []);
+    return renderReview(data.incidents || [], data.feedback || []);
   } catch {
     const input = el("input", { placeholder: "Codi de revisió", autocomplete: "off" });
     app.replaceChildren(
-      el("h1", {}, "Incidències"),
-      el("p", { class: "lead" }, "Aquí arriben els avisos de DNI, fugues i qualsevol cosa que algú hagi volgut que miris a mà."),
+      el("h1", {}, "Revisió"),
+      el("p", { class: "lead" }, "Aquí veus les valoracions de les respostes i els avisos manuals (DNI, fugues…)."),
       el("form", { class: "code panel", onsubmit: async (event) => {
         event.preventDefault();
         try {
@@ -1497,28 +1558,55 @@ function statusLabel(status) {
   return { open: "oberta", reviewed: "revisada", false: "falsa, resta punts" }[status] || status;
 }
 
+function verdictLabel(verdict) {
+  return {
+    correct: "Correcta",
+    incomplete: "Incompleta",
+    incorrect: "Incorrecta",
+    unknown: "No ho sé",
+    leak: "Fuga de secció",
+  }[verdict] || verdict;
+}
+
 async function markIncident(incidentId, status) {
   await api("/api/incidents/" + incidentId + "/" + status, { method: "POST", body: "{}" });
   reviewBoot();
 }
 
-function renderIncidents(rows) {
-  const labels = { dni: "Dada personal", leak: "Fuga", other: "Altra" };
-  app.replaceChildren(
-    el("h1", {}, "Incidències"),
-    el("div", { class: "cards" }, rows.length ? rows.map(row =>
-      el("article", { class: row.status === "open" ? "" : "reviewed" },
-        el("strong", {}, (labels[row.kind] || row.kind) + " · " + statusLabel(row.status)),
-        el("p", {}, row.detail || ""),
-        el("p", { class: "note" }, [row.name, row.email, row.role, row.filename].filter(Boolean).join(" · ")),
-        row.status === "open"
-          ? el("div", { class: "feedback" },
-              el("button", { type: "button", onclick: () => markIncident(row.incident_id, "reviewed") }, "Marca com a revisada"),
-              el("button", { type: "button", "data-verdict": "leak", onclick: () => markIncident(row.incident_id, "false") }, "És falsa: resta punts")
-            )
-          : null
+function renderReview(incidents, feedback) {
+  const kindLabels = { dni: "Dada personal", leak: "Fuga", other: "Altra" };
+  const feedbackCards = feedback.length
+    ? feedback.map((row) =>
+        el("article", { class: (row.verdict === "incorrect" || row.verdict === "leak") ? "" : "reviewed" },
+          el("strong", {}, "Valoració · " + verdictLabel(row.verdict)),
+          el("p", { class: "note" }, [row.email, (row.tags || []).join("+") || null, when(row.created_at)].filter(Boolean).join(" · ")),
+          row.query ? el("p", {}, el("b", {}, "Pregunta: "), row.query) : null,
+          row.answer ? el("p", { class: "note" }, el("b", {}, "Resposta: "), row.answer.slice(0, 600) + (row.answer.length > 600 ? "…" : "")) : null,
+          row.comment ? el("p", {}, el("b", {}, "Comentari: "), row.comment) : null
+        )
       )
-    ) : el("p", {}, "Encara no n'hi ha cap."))
+    : [el("p", {}, "Encara no hi ha cap valoració.")];
+  const incidentCards = incidents.length
+    ? incidents.map((row) =>
+        el("article", { class: row.status === "open" ? "" : "reviewed" },
+          el("strong", {}, (kindLabels[row.kind] || row.kind) + " · " + statusLabel(row.status)),
+          el("p", {}, row.detail || ""),
+          el("p", { class: "note" }, [row.name, row.email, row.role, row.filename, when(row.created_at)].filter(Boolean).join(" · ")),
+          row.status === "open"
+            ? el("div", { class: "feedback" },
+                el("button", { type: "button", onclick: () => markIncident(row.incident_id, "reviewed") }, "Marca com a revisada"),
+                el("button", { type: "button", "data-verdict": "leak", onclick: () => markIncident(row.incident_id, "false") }, "És falsa: resta punts")
+              )
+            : null
+        )
+      )
+    : [el("p", {}, "Encara no n'hi ha cap.")];
+  app.replaceChildren(
+    el("h1", {}, "Revisió"),
+    el("h2", {}, "Valoracions de respostes (" + feedback.length + ")"),
+    el("div", { class: "cards" }, ...feedbackCards),
+    el("h2", {}, "Incidències manuals (" + incidents.length + ")"),
+    el("div", { class: "cards" }, ...incidentCards)
   );
 }
 

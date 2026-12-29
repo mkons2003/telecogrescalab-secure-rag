@@ -721,6 +721,93 @@ def authorized_chunk(
     return rows[0] if rows else None
 
 
+def authorized_lexical_chunks(
+    conn,
+    allowed_tags: Sequence[str],
+    *,
+    years: Sequence[int],
+    filename_needles: Sequence[str] = (),
+    text_needles: Sequence[str] = (),
+    limit: int = 40,
+) -> list[dict[str, Any]]:
+    """RBAC-checked lexical pull to rescue year/topic hits hybrid missed.
+
+    Restricts to documents whose filename carries a preferred calendar year
+    (proxy for the Drive year folder) and that also match at least one topic
+    needle in the filename or chunk text.
+    """
+    if not allowed_tags or not years or limit <= 0:
+        return []
+    year_patterns = [f"%{int(year)}%" for year in years]
+    file_pats = [f"%{needle}%" for needle in filename_needles if str(needle).strip()]
+    text_pats = [f"%{needle}%" for needle in text_needles if str(needle).strip()]
+    topic_pats = list(dict.fromkeys([*file_pats, *text_pats]))
+    if not topic_pats:
+        return []
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT dc.chunk_id, dc.chunk_text, dc.chunk_index,
+                   d.document_id, d.filename, d.external_modified_at,
+                   COALESCE(
+                       (
+                           SELECT tg.tag_name
+                             FROM document_tag_links l
+                             JOIN document_tags tg ON tg.tag_id = l.tag_id
+                            WHERE l.document_id = d.document_id
+                              AND tg.tag_name = ANY(%s)
+                            ORDER BY tg.tag_name
+                            LIMIT 1
+                       ),
+                       t.tag_name
+                   ) AS tag_name
+              FROM document_chunks dc
+              JOIN documents d ON d.document_id = dc.document_id
+              JOIN document_tags t ON t.tag_id = COALESCE(dc.tag_id, d.tag_id)
+             WHERE d.is_deleted = FALSE
+               AND (
+                    EXISTS (
+                        SELECT 1
+                          FROM document_tag_links l
+                          JOIN document_tags tg ON tg.tag_id = l.tag_id
+                         WHERE l.document_id = d.document_id
+                           AND tg.tag_name = ANY(%s)
+                    )
+                    OR (
+                        NOT EXISTS (
+                            SELECT 1 FROM document_tag_links l
+                             WHERE l.document_id = d.document_id
+                        )
+                        AND t.tag_name = ANY(%s)
+                    )
+               )
+               AND d.filename ILIKE ANY(%s)
+               AND (
+                    d.filename ILIKE ANY(%s)
+                    OR dc.chunk_text ILIKE ANY(%s)
+               )
+             ORDER BY
+               CASE WHEN d.filename ILIKE ANY(%s) THEN 0 ELSE 1 END,
+               CASE WHEN dc.chunk_text ILIKE ANY(%s) THEN 0 ELSE 1 END,
+               dc.chunk_index
+             LIMIT %s
+            """,
+            (
+                list(allowed_tags),
+                list(allowed_tags),
+                list(allowed_tags),
+                year_patterns,
+                topic_pats,
+                topic_pats,
+                file_pats or topic_pats,
+                text_pats or topic_pats,
+                int(limit),
+            ),
+        )
+        columns = [desc[0] for desc in cur.description]
+        return [dict(zip(columns, row, strict=True)) for row in cur.fetchall()]
+
+
 def authorized_document(
     conn, document_id: str, allowed_tags: Sequence[str]
 ) -> dict[str, Any] | None:
@@ -802,6 +889,93 @@ def authorized_document_chunks(
         {"chunk_id": str(row[0]), "chunk_index": int(row[1]), "text": row[2]}
         for row in rows
     ]
+
+
+def authorized_sibling_chunks(
+    conn,
+    document_id: str,
+    allowed_tags: Sequence[str],
+    *,
+    sheet_hint: str = "",
+    limit: int = 40,
+) -> list[dict[str, Any]]:
+    """RBAC-checked chunks of one document, optionally biased to one sheet.
+
+    Used after hybrid+rerank to complete a spreadsheet list (e.g. every row
+    of «Opcions cartell») without trusting Qdrant for authorization.
+    """
+    if not document_id or not allowed_tags or limit <= 0:
+        return []
+    if authorized_document(conn, document_id, allowed_tags) is None:
+        return []
+    sheet = (sheet_hint or "").strip()
+    with conn.cursor() as cur:
+        if sheet:
+            cur.execute(
+                """
+                SELECT dc.chunk_id, dc.chunk_text, dc.chunk_index,
+                       d.document_id, d.filename, d.external_modified_at,
+                       COALESCE(
+                           (
+                               SELECT tg.tag_name
+                                 FROM document_tag_links l
+                                 JOIN document_tags tg ON tg.tag_id = l.tag_id
+                                WHERE l.document_id = d.document_id
+                                  AND tg.tag_name = ANY(%s)
+                                ORDER BY tg.tag_name
+                                LIMIT 1
+                           ),
+                           t.tag_name
+                       ) AS tag_name
+                  FROM document_chunks dc
+                  JOIN documents d ON d.document_id = dc.document_id
+                  JOIN document_tags t ON t.tag_id = COALESCE(dc.tag_id, d.tag_id)
+                 WHERE d.document_id = %s
+                   AND d.is_deleted = FALSE
+                   AND (
+                        dc.chunk_text ILIKE %s
+                        OR dc.chunk_text ILIKE %s
+                   )
+                 ORDER BY dc.chunk_index
+                 LIMIT %s
+                """,
+                (
+                    list(allowed_tags),
+                    document_id,
+                    f"%SHEET: {sheet}%",
+                    f"%Pestanya: {sheet}%",
+                    int(limit),
+                ),
+            )
+        else:
+            cur.execute(
+                """
+                SELECT dc.chunk_id, dc.chunk_text, dc.chunk_index,
+                       d.document_id, d.filename, d.external_modified_at,
+                       COALESCE(
+                           (
+                               SELECT tg.tag_name
+                                 FROM document_tag_links l
+                                 JOIN document_tags tg ON tg.tag_id = l.tag_id
+                                WHERE l.document_id = d.document_id
+                                  AND tg.tag_name = ANY(%s)
+                                ORDER BY tg.tag_name
+                                LIMIT 1
+                           ),
+                           t.tag_name
+                       ) AS tag_name
+                  FROM document_chunks dc
+                  JOIN documents d ON d.document_id = dc.document_id
+                  JOIN document_tags t ON t.tag_id = COALESCE(dc.tag_id, d.tag_id)
+                 WHERE d.document_id = %s
+                   AND d.is_deleted = FALSE
+                 ORDER BY dc.chunk_index
+                 LIMIT %s
+                """,
+                (list(allowed_tags), document_id, int(limit)),
+            )
+        columns = [desc[0] for desc in cur.description]
+        return [dict(zip(columns, row, strict=True)) for row in cur.fetchall()]
 
 
 def soft_delete_missing(

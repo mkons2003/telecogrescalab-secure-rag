@@ -90,40 +90,34 @@ def register(mcp: MCPServer) -> None:
             ),
         ] = None,
     ) -> dict[str, Any]:
-        """Retrieve authorized chunks, generate an answer, and audit both."""
+        """Retrieve authorized chunks, generate an answer, and audit both.
+
+        Each question is searched and answered alone. The follow_up /
+        previous_* arguments are accepted for API compatibility but ignored:
+        they used to drag years, sections and chunks from an older turn into
+        the new one.
+        """
         call = await authorize_tool_call(ctx, "ask_knowledge_base")
         settings = _settings(ctx)
         thread_id = knowledge.normalize_conversation_id(conversation_id)
-        continuing = bool(follow_up and previous_query.strip())
+        # Keep the parameters so old clients do not break; never use them.
+        _ = (follow_up, previous_query, previous_answer, previous_chunk_ids)
         expand = bool(getattr(settings, "retrieval_expand_query", True)) if settings else True
-        search_query = knowledge.search_query_for_turn(
-            query,
-            follow_up=continuing,
-            previous_query=previous_query,
-            expand=expand,
-        )
+        search_query = knowledge.search_query_for_turn(query, expand=expand)
         effective_top_k = top_k
         if settings is not None:
             effective_top_k = max(top_k, int(settings.retrieval_top_k))
+        # List/lineup asks need more sibling rows from the same sheet.
+        intent = knowledge.parse_edition_intent(query)
+        if intent.needs_broad_context:
+            effective_top_k = max(effective_top_k, 24)
         retrieved = await _retrieve(ctx, call, search_query, effective_top_k)
-        if continuing and previous_chunk_ids and settings is not None:
-            pinned = knowledge.load_pinned_chunks(
-                settings=settings,
-                chunk_ids=previous_chunk_ids or [],
-                allowed_tags=call.principal.allowed_tags,
-            )
-            retrieved = knowledge.merge_retrieved(
-                pinned, retrieved, limit=effective_top_k
-            )
         try:
             answer = knowledge.generate_answer(
                 query,
                 retrieved,
                 api_key=settings.openai_api_key if settings else "",
                 model=settings.chat_model if settings else knowledge.CHAT_MODEL,
-                follow_up=continuing,
-                previous_query=previous_query,
-                previous_answer=previous_answer,
                 provider=getattr(settings, "chat_provider", "ollama") if settings else "ollama",
                 base_url=getattr(settings, "ollama_base_url", None) if settings else None,
             )
@@ -157,7 +151,7 @@ def register(mcp: MCPServer) -> None:
             "answer": answer,
             "role": call.principal.role_name,
             "allowed_tags": list(call.principal.allowed_tags),
-            "follow_up": continuing,
+            "follow_up": False,
             "conversation_id": thread_id,
             "conversation_turn": conversation_turn,
             "audit_id": audit_id,

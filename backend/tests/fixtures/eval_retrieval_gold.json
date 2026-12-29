@@ -1,0 +1,49 @@
+[
+  {
+    "id": "cartell-2025",
+    "query": "quin és el cartell de la telecogresca 2025",
+    "role": "junta",
+    "basic_edition": true,
+    "must_include": ["La Fúmiga", "Figa Flawas", "Maria Jaume", "La Raíz", "Maig", "Lo Puto Cat"],
+    "must_include_any_filename": ["Música 2025", "Nota de premsa Cartell TGK 2025", "Horaris Telecogresca 2025", "Planning Cartell"]
+  },
+  {
+    "id": "quan-on-2025",
+    "query": "quan i on és la telecogresca 2025",
+    "role": "junta",
+    "basic_edition": true,
+    "must_include": ["29", "març", "2025"],
+    "must_include_any": ["Fòrum", "Forum", "Barcelona"]
+  },
+  {
+    "id": "horaris-2025",
+    "query": "horaris dels artistes de la telecogresca 2025",
+    "role": "junta",
+    "basic_edition": true,
+    "must_include_any": ["Maig", "Maria Jaume", "La Fúmiga", "Figa Flawas", "La Raíz"],
+    "must_include_any_filename": ["Horaris Telecogresca 2025"]
+  },
+  {
+    "id": "farra-2024-not-gresca-2024",
+    "query": "de què va la telecofarra 2024",
+    "role": "junta",
+    "basic_edition": true,
+    "must_include_any_filename": ["farra", "Farra", "2024"],
+    "forbid_filename_substrings": ["Telecogresca 2024"]
+  },
+  {
+    "id": "bar-sense-any",
+    "query": "qui porta el bar",
+    "role": "junta",
+    "basic_edition": false,
+    "must_not_be_empty": true
+  },
+  {
+    "id": "totgresca-no-musica",
+    "query": "quin és el cartell de la telecogresca 2025",
+    "role": "totgresca",
+    "basic_edition": false,
+    "forbid_tags": ["musica"],
+    "notes": "May answer incompletely from totgresca-only docs; must not cite musica chunks."
+  }
+]

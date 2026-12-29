@@ -157,7 +157,14 @@ def _read_session(request: Request) -> Session | None:
     if email is None or email != session.email:
         return None
     try:
-        home_role = _role_from_groups(_proxy_groups(request))
+        groups = _proxy_groups(request)
+        if groups:
+            # Trust Google groups when oauth2-proxy actually sent some.
+            home_role = _role_from_groups(groups)
+        else:
+            # Groups empty (Directory API off/broken): keep a manually chosen
+            # section from /api/role instead of forcing totgresca every request.
+            home_role = (session.role or "").strip().casefold()
     except Exception:
         logger.exception("Cannot map Google groups to sections")
         return None
@@ -236,6 +243,31 @@ def _review_code_matches(code: str) -> bool:
     return _code_matches(_env("STAGE_REVIEW_CODE"), code)
 
 
+# Sections that need a shared secret when picked manually (not from Google groups).
+_SECTION_CODE_ENV = {
+    "junta": "STAGE_JUNTA_CODE",
+    "musica": "STAGE_MUSICA_CODE",
+    "it": "STAGE_IT_CODE",
+}
+
+
+def _section_needs_code(role_name: str, *, sees_all: bool = False) -> bool:
+    role = (role_name or "").strip().casefold()
+    if sees_all or role == "junta":
+        return True
+    return role in _SECTION_CODE_ENV
+
+
+def _section_code_matches(role_name: str, code: str, *, sees_all: bool = False) -> bool:
+    role = (role_name or "").strip().casefold()
+    if sees_all or role == "junta":
+        return _junta_code_matches(code)
+    env_name = _SECTION_CODE_ENV.get(role)
+    if not env_name:
+        return True
+    return _code_matches(_env(env_name), code)
+
+
 def _code_matches(expected: str, code: str) -> bool:
     given = code.strip()
     if not expected or not given:
@@ -291,6 +323,58 @@ def _allowed_email(email: str, hosted_domain: str) -> bool:
 
 def _auth_proxy_on() -> bool:
     return _env("STAGE_AUTH_PROXY", "false").casefold() in {"1", "true", "yes"}
+
+
+TRIAL_ENDED_MESSAGE = (
+    "La prova ja ha acabat. Moltes gràcies per provar-ho. "
+    "De moment no es faran més proves."
+)
+
+
+def _trial_ended() -> bool:
+    return _env("STAGE_TRIAL_ENDED", "false").casefold() in {"1", "true", "yes"}
+
+
+def _ask_paused() -> bool:
+    if _trial_ended():
+        return True
+    return _env("STAGE_ASK_PAUSED", "false").casefold() in {"1", "true", "yes"}
+
+
+def _ask_paused_message() -> str:
+    if _trial_ended():
+        custom = _env("STAGE_ASK_PAUSED_MESSAGE", "").strip()
+        return custom or TRIAL_ENDED_MESSAGE
+    return (
+        _env(
+            "STAGE_ASK_PAUSED_MESSAGE",
+            "estic en arreglant unes cosetes, més tard seguiu preguntant porfa❤️",
+        ).strip()
+        or "estic en arreglant unes cosetes, més tard seguiu preguntant porfa❤️"
+    )
+
+
+def _points_frozen() -> bool:
+    if _trial_ended():
+        return True
+    return _env("STAGE_POINTS_FROZEN", "false").casefold() in {"1", "true", "yes"}
+
+
+def _points_cutoff() -> str | None:
+    """Only events at or before this instant count while points are frozen."""
+    if not _points_frozen():
+        return None
+    raw = _env("STAGE_POINTS_CUTOFF", "").strip()
+    return raw or None
+
+
+def _section_pick_allowed() -> bool:
+    """Manual section choice while Google group lookup is unavailable."""
+    return _env("STAGE_ALLOW_SECTION_PICK", "false").casefold() in {
+        "1",
+        "true",
+        "yes",
+    }
 
 
 def _email_from_proxy(header: str) -> str | None:
@@ -403,6 +487,11 @@ def public_config(request: Request) -> dict:
         "dev_login": _env("STAGE_ALLOW_DEV_LOGIN", "false").casefold() in {"1", "true", "yes"},
         "junta_code": bool(_env("STAGE_JUNTA_CODE")),
         "security_probe": bool(email) and _security_probe_allowed(email),
+        "ask_paused": _ask_paused(),
+        "ask_paused_message": _ask_paused_message() if _ask_paused() else "",
+        "trial_ended": _trial_ended(),
+        "points_frozen": _points_frozen(),
+        "allow_section_pick": _section_pick_allowed(),
     }
 
 
@@ -412,7 +501,9 @@ def _enter_from_proxy(request: Request) -> Session | JSONResponse:
     if email is None:
         return JSONResponse({"email": None}, status_code=401)
     try:
-        role = _role_from_groups(_proxy_groups(request))
+        groups = _proxy_groups(request)
+        # Empty groups → empty role so the UI can ask for a section pick.
+        role = _role_from_groups(groups) if groups else ""
         mote = _mote_from_email(email)
         _save_profile(email, mote, None)
     except Exception:
@@ -812,7 +903,7 @@ def choose_role(body: RoleBody, request: Request) -> JSONResponse:
     session = _read_session(request)
     if session is None:
         return JSONResponse({"error": "Cal entrar."}, status_code=401)
-    if _auth_proxy_on():
+    if _auth_proxy_on() and not _section_pick_allowed():
         return JSONResponse({"error": "La secció surt dels grups de Google."}, status_code=403)
     found = _roles()
     known = {item["role_name"] for item in found}
@@ -820,8 +911,13 @@ def choose_role(body: RoleBody, request: Request) -> JSONResponse:
     if role not in known:
         return JSONResponse({"error": "Aquesta secció no existeix."}, status_code=400)
     chosen = next(item for item in found if item["role_name"] == role)
-    if chosen["sees_all"] and not _junta_code_matches(body.code):
-        return JSONResponse({"error": "El codi de junta no és vàlid."}, status_code=403)
+    if _section_needs_code(role, sees_all=chosen["sees_all"]):
+        if not _section_code_matches(role, body.code, sees_all=chosen["sees_all"]):
+            label = "junta" if (chosen["sees_all"] or role == "junta") else role
+            return JSONResponse(
+                {"error": f"El codi de {label} no és vàlid."},
+                status_code=403,
+            )
     response = JSONResponse({"role": role, "tags": chosen["allowed_tags"], "sees_all": chosen["sees_all"]})
     _cookie(response, Session(email=session.email, name=session.name, role=role))
     return response
@@ -888,6 +984,8 @@ def choose_probe_role(body: ProbeRoleBody, request: Request) -> JSONResponse:
 
 @app.post("/api/ask")
 async def ask(body: AskBody, request: Request) -> JSONResponse:
+    if _ask_paused():
+        return JSONResponse({"error": _ask_paused_message()}, status_code=503)
     session = _read_session(request)
     if session is None:
         return JSONResponse({"error": "Cal entrar."}, status_code=401)
@@ -910,6 +1008,8 @@ async def ask(body: AskBody, request: Request) -> JSONResponse:
 
 @app.post("/api/feedback")
 def feedback(body: FeedbackBody, request: Request) -> JSONResponse:
+    if _points_frozen():
+        return JSONResponse({"error": _ask_paused_message()}, status_code=503)
     session = _read_session(request)
     if session is None:
         return JSONResponse({"error": "Cal entrar."}, status_code=401)
@@ -951,6 +1051,8 @@ async def read_document(document_id: str, request: Request) -> JSONResponse:
 
 @app.post("/api/incidents")
 def open_incident(body: IncidentBody, request: Request) -> JSONResponse:
+    if _points_frozen():
+        return JSONResponse({"error": _ask_paused_message()}, status_code=503)
     session = _read_session(request)
     if session is None:
         return JSONResponse({"error": "Cal entrar."}, status_code=401)
@@ -1002,6 +1104,17 @@ def list_incidents(request: Request) -> JSONResponse:
                 """
             )
             rows = cur.fetchall()
+            cur.execute(
+                """
+                SELECT f.feedback_id, f.tester_email, f.verdict, f.comment, f.created_at,
+                       a.log_id, a.query_text, a.response_text, a.allowed_tags
+                  FROM response_feedback f
+                  JOIN audit_logs a ON a.log_id = f.log_id
+                 ORDER BY f.created_at DESC
+                 LIMIT 200
+                """
+            )
+            feedback_rows = cur.fetchall()
     return JSONResponse({
         "incidents": [
             {
@@ -1016,7 +1129,21 @@ def list_incidents(request: Request) -> JSONResponse:
                 "created_at": row[8].isoformat() if row[8] else None,
             }
             for row in rows
-        ]
+        ],
+        "feedback": [
+            {
+                "feedback_id": row[0],
+                "email": row[1],
+                "verdict": row[2],
+                "comment": row[3] or "",
+                "created_at": row[4].isoformat() if row[4] else None,
+                "audit_id": row[5],
+                "query": row[6] or "",
+                "answer": row[7] or "",
+                "tags": list(row[8] or []),
+            }
+            for row in feedback_rows
+        ],
     })
 
 
@@ -1087,6 +1214,9 @@ def _roles() -> list[dict]:
             "role_name": str(row["role_name"]),
             "sees_all": bool(row["sees_all"]),
             "allowed_tags": list(row["allowed_tags"]),
+            "needs_code": _section_needs_code(
+                str(row["role_name"]), sees_all=bool(row["sees_all"])
+            ),
         }
         for row in rows
     ]
@@ -1098,12 +1228,13 @@ async def _call_mcp(token: str, body: AskBody) -> dict:
         "ask_knowledge_base",
         {
             "query": body.query.strip(),
-            "follow_up": body.follow_up and bool(body.previous_query.strip()),
+            # Standalone ask: never forward prior-turn context into retrieval.
+            "follow_up": False,
             "conversation_id": body.conversation_id,
             "conversation_turn": body.conversation_turn,
-            "previous_query": body.previous_query,
-            "previous_answer": body.previous_answer,
-            "previous_chunk_ids": body.previous_chunk_ids[:20],
+            "previous_query": "",
+            "previous_answer": "",
+            "previous_chunk_ids": [],
         },
     )
 
@@ -1273,18 +1404,24 @@ def _avatar_name_ok(name: str) -> bool:
 def _ranking_rows(viewer_email: str) -> list[dict]:
     """Testers never see each other's emails; only their own row is flagged."""
     settings = get_settings()
+    cutoff = _points_cutoff()
+    question_cut = " AND created_at <= %s::timestamptz" if cutoff else ""
+    incident_cut = " WHERE created_at <= %s::timestamptz" if cutoff else ""
+    feedback_cut = " AND created_at <= %s::timestamptz" if cutoff else ""
+    params = (cutoff, cutoff, cutoff) if cutoff else None
     with postgres_registry.connect(settings) as conn:
         postgres_registry.apply_section_rbac_schema(conn)
         conn.commit()
         with conn.cursor() as cur:
             cur.execute(
-                """
+                f"""
                 WITH questions AS (
                     SELECT tester_email, COUNT(*)::int AS n
                       FROM audit_logs
                      WHERE tester_email IS NOT NULL
                        AND mcp_tool_name = 'ask_knowledge_base'
                        AND response_status IN ('success', 'filtered_empty')
+                       {question_cut}
                      GROUP BY tester_email
                 ),
                 bugs AS (
@@ -1292,12 +1429,14 @@ def _ranking_rows(viewer_email: str) -> list[dict]:
                            COUNT(*) FILTER (WHERE status <> 'false')::int AS n,
                            COUNT(*) FILTER (WHERE status = 'false')::int AS fake
                       FROM stage_incidents
+                      {incident_cut}
                      GROUP BY tester_email
                 ),
                 flags AS (
                     SELECT tester_email, COUNT(*)::int AS n
                       FROM response_feedback
                      WHERE verdict IN ('incorrect', 'leak')
+                       {feedback_cut}
                      GROUP BY tester_email
                 ),
                 people AS (
@@ -1325,7 +1464,8 @@ def _ranking_rows(viewer_email: str) -> list[dict]:
                            - COALESCE(b.fake, 0) * 10) DESC,
                           p.tester_email
                  LIMIT 500
-                """
+                """,
+                params,
             )
             rows = cur.fetchall()
     ranking = []
