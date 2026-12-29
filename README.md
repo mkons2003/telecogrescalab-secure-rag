@@ -40,7 +40,7 @@ cp .env.example .env
 docker compose up -d
 python -m venv .venv
 .venv\Scripts\activate
-pip install -r backend/requirements.txt
+pip install -r backend/requirements.txt -r backend/requirements-dev.txt
 cd backend && pytest
 ```
 
@@ -53,6 +53,17 @@ A local question, with a development role token:
 ```powershell
 .\.venv\Scripts\python.exe backend\scripts\ask.py --role junta "Què es va acordar a totgresca?"
 ```
+
+## Continuous integration
+
+GitHub Actions runs the unit and integration tests on every push to `main` and on every pull request that targets it.
+
+- **Unit tests** need no external services.
+- **Integration tests** need PostgreSQL. CI starts a temporary PostgreSQL 16, and the job fails if the database is unreachable. Locally, these tests are skipped when there is no server.
+
+To run the tests locally: `cd backend && pytest`.
+
+The pipeline only runs tests. It does not deploy the server.
 
 ## Security invariants
 
