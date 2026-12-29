@@ -44,7 +44,6 @@ from ingestion.extraction.registry import (  # noqa: E402
     SUPPORTED_MEDIA_TYPES,
 )
 from ingestion.gdrive import (  # noqa: E402
-    FolderNotFoundError,
     GDriveClient,
     authenticated_user,
     build_drive_service,
@@ -735,14 +734,11 @@ def _prepare(client, drive_file, settings, counter):
     extracted = _extract_with_timeout(downloaded)
     record = build_record(downloaded, extracted)
     suffix = "__" + Path(downloaded.suggested_filename).name
-    handle = tempfile.NamedTemporaryFile(
+    with tempfile.NamedTemporaryFile(
         prefix="gdrive_", suffix=suffix, delete=False
-    )
-    try:
+    ) as handle:
         handle.write(downloaded.content)
-    finally:
-        handle.close()
-    raw_path = Path(handle.name)
+        raw_path = Path(handle.name)
     artifact = Artifact(
         source=record.source,
         extraction=record.extraction,

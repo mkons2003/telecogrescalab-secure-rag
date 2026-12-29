@@ -33,6 +33,7 @@ one corrupt attachment must not abort the rest of the ingestion run.
 from __future__ import annotations
 
 import io
+import itertools
 import logging
 import math
 from dataclasses import dataclass, field
@@ -273,7 +274,7 @@ def _side_by_side(grid: Grid) -> list[Grid]:
     if not occupied:
         return []
     runs: list[list[int]] = [[occupied[0]]]
-    for previous, nxt in zip(occupied, occupied[1:]):
+    for previous, nxt in itertools.pairwise(occupied):
         gap = nxt - previous - 1
         right = sum(1 for index in occupied if nxt <= index <= nxt + 6)
         if gap in (1, 2) and len(runs[-1]) >= 2 and right >= 2:

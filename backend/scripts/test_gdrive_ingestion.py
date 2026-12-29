@@ -213,7 +213,7 @@ def _run(client, folder, args, output_dir: Path) -> RunReport:
                 reason=str(exc),
             )
             continue
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - report and continue the batch
             report.failed += 1
             logger.error("fail  %s: %s", drive_file.name, exc)
             report.record(

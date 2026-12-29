@@ -87,7 +87,7 @@ def main() -> int:
     args = parse_args()
     try:
         roles = _load_roles()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - CLI: print connection error and exit
         print(f"No s'han pogut llegir els rols des de PostgreSQL: {exc}", file=sys.stderr)
         return 1
     if not roles:

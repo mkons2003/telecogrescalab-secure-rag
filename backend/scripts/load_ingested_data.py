@@ -54,12 +54,12 @@ from ingestion.loading.artifacts import (  # noqa: E402
     ArtifactError,
     read_artifacts,
 )
+from ingestion.loading.classify import headings_from_blocks  # noqa: E402
 from ingestion.loading.pipeline import (  # noqa: E402
     LoadContext,
     LoadReport,
     load_document,
 )
-from ingestion.loading.classify import headings_from_blocks  # noqa: E402
 from ingestion.loading.postgres_registry import RegistryError  # noqa: E402
 from ingestion.loading.rbac_seed import ensure_section_rbac  # noqa: E402
 from ingestion.loading.tags import TagPolicy, TagRuleError, build_policy  # noqa: E402

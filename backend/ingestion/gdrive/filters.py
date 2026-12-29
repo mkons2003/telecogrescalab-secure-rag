@@ -80,9 +80,7 @@ def is_recent_year_folder(
     year = folder_year(name)
     if year is None or year < min_year:
         return False
-    if max_year is not None and year > max_year:
-        return False
-    return True
+    return not (max_year is not None and year > max_year)
 
 
 def classify_children(

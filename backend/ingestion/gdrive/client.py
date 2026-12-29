@@ -33,9 +33,9 @@ from ingestion.gdrive.filters import ChildAction, classify_children, folder_year
 from ingestion.gdrive.models import (
     FOLDER_MIME,
     SHORTCUT_MIME,
+    DownloadedFile,
     DriveFile,
     DriveFolder,
-    DownloadedFile,
 )
 
 logger = logging.getLogger(__name__)

@@ -5,7 +5,6 @@ from __future__ import annotations
 from ingestion.loading.classify import TOTGRESCA_TAG, classify
 from ingestion.loading.tags import build_policy
 
-
 ROOT = "TFG/TELECOGRESCA-RAG"
 
 

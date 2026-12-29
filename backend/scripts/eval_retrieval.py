@@ -21,11 +21,15 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-from config.settings import get_settings
-from ingestion.embedding import build_embedder
-from ingestion.loading import postgres_registry
-from ingestion.loading import qdrant_index as vectors
-from mcp_server.knowledge import expand_search_query, generate_answer, search_authorized
+from config.settings import get_settings  # noqa: E402
+from ingestion.embedding import build_embedder  # noqa: E402
+from ingestion.loading import postgres_registry  # noqa: E402
+from ingestion.loading import qdrant_index as vectors  # noqa: E402
+from mcp_server.knowledge import (  # noqa: E402
+    expand_search_query,
+    generate_answer,
+    search_authorized,
+)
 
 GOLD_PATH = BACKEND_ROOT / "tests" / "fixtures" / "eval_retrieval_gold.json"
 

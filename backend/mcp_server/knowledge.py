@@ -16,12 +16,12 @@ from datetime import date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-logger = logging.getLogger(__name__)
-
 from ingestion.loading import postgres_registry
 from ingestion.retrieval import encode, rerank
 from ingestion.retrieval import search as hybrid_search
 from ingestion.retrieval.filter import tag_filter
+
+logger = logging.getLogger(__name__)
 
 CHAT_MODEL = "qwen2.5:7b-instruct"
 
@@ -749,12 +749,14 @@ def user_prompt(
         blocks.append(f"[{index}] Font: {item['filename']}{label}\n{item['text'].strip()}")
     context = "\n\n".join(blocks)
     parts: list[str] = [
-        f"Avui és el {today.day} de {_MONTHS[today.month - 1]} de {today.year}. "
-        f"El curs actual de la Telecogresca és el {academic_year(today)}. "
-        "Només si la pregunta demana un període relatiu («els últims anys», "
-        "«l'any passat», «aquest curs»), comença dient quins cursos o anys has "
-        "entès (per exemple: «Entenc els cursos 2024-25 i 2025-26.»). Si no en "
-        "demana cap, no parlis de cursos."
+        (
+            f"Avui és el {today.day} de {_MONTHS[today.month - 1]} de {today.year}. "
+            f"El curs actual de la Telecogresca és el {academic_year(today)}. "
+            "Només si la pregunta demana un període relatiu («els últims anys», "
+            "«l'any passat», «aquest curs»), comença dient quins cursos o anys has "
+            "entès (per exemple: «Entenc els cursos 2024-25 i 2025-26.»). Si no en "
+            "demana cap, no parlis de cursos."
+        )
     ]
     parts.append(f"Pregunta:\n{query.strip()}")
     if intent.answer_kind == "lineup":
@@ -828,7 +830,7 @@ def generate_answer(
         )
     except RetrievalError:
         raise
-    except Exception as exc:  # noqa: BLE001 — surface host errors as RetrievalError
+    except Exception as exc:
         raise RetrievalError(f"Chat provider {kind!r} failed: {exc}") from exc
     choice = response.choices[0].message.content
     return (choice or "").strip() or "(resposta buida)"

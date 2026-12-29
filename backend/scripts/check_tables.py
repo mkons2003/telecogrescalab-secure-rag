@@ -1,4 +1,5 @@
 ﻿import os
+
 import psycopg2
 from dotenv import load_dotenv
 
@@ -8,7 +9,7 @@ pg_user = os.getenv("POSTGRES_USER", "app_user")
 pg_password = os.getenv("PG_PASSWORD") or os.getenv("POSTGRES_PASSWORD", "change_me")
 pg_db = os.getenv("POSTGRES_DB", "telecogrescalab")
 pg_host = os.getenv("POSTGRES_HOST", "localhost")
-pg_port = int(os.getenv("POSTGRES_PORT", 5432))
+pg_port = int(os.getenv("POSTGRES_PORT", "5432"))
 
 try:
     conn = psycopg2.connect(
@@ -29,5 +30,5 @@ try:
         
     cur.close()
     conn.close()
-except Exception as e:
+except Exception as e:  # noqa: BLE001 - CLI diagnostic script
     print(f"Error: {e}")

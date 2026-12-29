@@ -37,7 +37,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from ingestion.retrieval.hybrid import DENSE_VECTOR, SPARSE_VECTOR as BM25_VECTOR
+from ingestion.retrieval.hybrid import DENSE_VECTOR
+from ingestion.retrieval.hybrid import SPARSE_VECTOR as BM25_VECTOR
 from ingestion.retrieval.sparse import SparseVector
 
 logger = logging.getLogger(__name__)
@@ -133,7 +134,7 @@ def _create_hybrid_collection(client, name: str, dimensions: int) -> None:
             vectors_config=dense,
             sparse_vectors_config={BM25_VECTOR: _sparse_params(models, idf=True)},
         )
-    except Exception as with_idf:
+    except Exception as with_idf:  # noqa: BLE001 - older Qdrant builds reject IDF modifier
         logger.info(
             "BM25 IDF modifier refused (%s); creating the sparse channel without it.",
             with_idf,

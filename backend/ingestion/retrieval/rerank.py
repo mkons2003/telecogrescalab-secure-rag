@@ -73,7 +73,7 @@ def _score(query: str, passages: Sequence[dict[str, Any]], model: str) -> list[d
     )
     try:
         ranked = _model(model).rerank(request)
-    except Exception as exc:  # noqa: BLE001 - the library raises its own types
+    except Exception as exc:
         raise RerankError(f"Local reranker failed: {exc}") from exc
 
     by_id = {index: dict(passage) for index, passage in enumerate(passages)}
